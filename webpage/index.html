@@ -3,11 +3,217 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>การบ้านของฉัน</title>
+  <title>Dem Transport</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>การบ้านของฉัน</h1>
+
+  <div id="authScreen">
+    <div class="auth-box">
+      <h1 class="app-name">Dem Transport</h1>
+      <p class="tagline">บริการขนส่งพัสดุทางบก</p>
+
+      <div class="tabs">
+        <button type="button" class="tab active" data-tab="login">เข้าสู่ระบบ</button>
+        <button type="button" class="tab" data-tab="register">สมัครบัญชี</button>
+        <button type="button" class="tab" data-tab="forgot">ลืมรหัสผ่าน</button>
+      </div>
+
+      <form id="loginForm" class="panel">
+        <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทร" autocomplete="tel" required>
+        <input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required>
+        <button type="submit" class="btn">เข้าสู่ระบบ</button>
+      </form>
+
+      <form id="registerForm" class="panel hidden">
+        <input name="name" placeholder="ชื่อ-นามสกุล" autocomplete="name" required>
+        <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทร" autocomplete="tel" required>
+        <input name="password" type="password" placeholder="รหัสผ่าน (อย่างน้อย 6 ตัว)" autocomplete="new-password" required>
+        <p class="note">สมัครแล้วจะได้บัญชี "ลูกค้า" แอดมินจะเปลี่ยนบทบาทให้เอง</p>
+        <button type="submit" class="btn">สมัครบัญชี</button>
+      </form>
+
+      <form id="forgotForm" class="panel hidden">
+        <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทรที่สมัครไว้" required>
+        <input name="newPassword" type="password" placeholder="รหัสผ่านใหม่ (อย้างน้อย 6 ตัว)" required>
+        <p class="note">ใส่เบอร์ที่สมัครไว้ แล้วตั้งรหัสผ่านใหม่ได้เลย</p>
+        <button type="submit" class="btn">ตั้งรหัสผ่านใหม่</button>
+      </form>
+
+      <p id="authMsg" class="msg"></p>
+    </div>
+
+    <div class="auth-box track-box">
+      <h2>ตรวจสอบสินค้า</h2>
+      <form id="publicTrackForm" class="panel">
+        <input name="code" placeholder="เลขพัสดุ เช่น DEM123456" required>
+        <button type="submit" class="btn">ตรวจสอบ</button>
+      </form>
+      <p id="publicTrackMsg" class="msg"></p>
+      <div id="publicTrackResult" class="list"></div>
+    </div>
+  </div>
+
+  <div id="appScreen" class="hidden">
+    <header class="topbar">
+      <span class="app-logo">Dem Transport</span>
+      <span id="userBadge" class="badge"></span>
+    </header>
+
+    <main>
+      <section id="pageHome" class="page">
+        <div class="hero">
+          <h1>Dem Transport</h1>
+          <p>ส่งง่าย ถึงไว ติดตามได้ทุกที่</p>
+        </div>
+
+        <form id="homeSearchForm" class="search-bar">
+          <input name="code" placeholder="ค้นหาเลขพัสดุ เช่น DEM123456" required>
+          <button type="submit" class="search-btn">ค้นหา</button>
+        </form>
+
+        <div class="home-actions">
+          <button type="button" id="goSendBtn" class="action-btn primary">
+            <svg viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>
+            <span>ส่งพัสดุ</span>
+          </button>
+          <button type="button" id="calcToggleBtn" class="action-btn">
+            <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7.5h6"/><path d="M9 11.5h.01M12 11.5h.01M15 11.5h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01"/></svg>
+            <span>คำนวณค่าส่ง</span>
+          </button>
+        </div>
+
+        <div id="calcBox" class="calc-box hidden">
+          <div class="two">
+            <input id="calcWeight" type="number" step="0.1" min="0.1" placeholder="น้ำหนัก (กก.)">
+            <input id="calcPrice" type="number" step="1" min="0" placeholder="ราคาสินค้า (บาท)">
+          </div>
+          <p id="calcResult" class="quote-total"></p>
+        </div>
+
+        <div id="adminHome" class="hidden">
+          <h2>ภาพรวมวันนี้</h2>
+          <div class="stats-grid">
+            <div class="stat"><b id="statOrders">0</b><span>คำสั่งวันนี้</span></div>
+            <div class="stat"><b id="statActive">0</b><span>กำลังส่ง</span></div>
+            <div class="stat"><b id="statDone">0</b><span>ส่งสำเร็จวันนี้</span></div>
+            <div class="stat"><b id="statRevenue">0</b><span>รายรับวันนี้ (บาท)</span></div>
+          </div>
+
+          <h2>ค่าส่งต่อกิโลกรัม</h2>
+          <div class="card rate-box">
+            <div class="two">
+              <input id="rateInput" type="number" min="1" step="1" placeholder="บาท / กก.">
+              <button type="button" id="saveRateBtn" class="search-btn">บันทึก</button>
+            </div>
+            <p class="note">เศษของกิโลกรัมปัดขึ้น</p>
+          </div>
+
+          <h2>จัดการผู้ใช้</h2>
+          <div id="homeUserList" class="card-list"></div>
+        </div>
+
+        <h2 id="recentTitle">พัสดุล่าสุด</h2>
+        <div id="recentList" class="list"></div>
+      </section>
+
+      <section id="pageTrack" class="page hidden">
+        <h2>ติดตามพัสดุ</h2>
+        <form id="trackForm" class="search-bar">
+          <input name="code" placeholder="เลขพัสดุ เช่น DEM123456" required>
+          <button type="submit" class="search-btn">ตรวจสอบ</button>
+        </form>
+        <p id="trackMsg" class="msg"></p>
+        <div id="trackResult" class="list"></div>
+      </section>
+
+      <section id="pageMyList" class="page hidden">
+        <h2>รายการของฉัน</h2>
+        <div class="pill-tabs">
+          <button type="button" class="pill active" data-tab="send">ส่ง</button>
+          <button type="button" class="pill" data-tab="recv">รับ</button>
+        </div>
+        <div id="myList2" class="list"></div>
+      </section>
+
+      <section id="pageSend" class="page hidden">
+        <h2>สั่งซื้อ</h2>
+        <form id="parcelForm" class="card">
+          <select id="addrSelect"><option value="">เลือกที่อยู่ที่บันทึกไว้</option></select>
+          <div class="item-box">
+            <p class="item-box-title">สินค้าและน้ำหนัก</p>
+            <input name="itemName" placeholder="ชื่อสินค้า" required>
+            <div class="two">
+              <input name="weight" type="number" step="0.1" min="0.1" placeholder="น้ำหนัก (กก.)" required>
+              <input name="price" type="number" step="1" min="0" placeholder="ราคาสินค้า (บาท)" required>
+            </div>
+            <p id="quoteTotal" class="quote-total"></p>
+          </div>
+          <input name="recipientName" placeholder="ชื่อผู้รับ" required>
+          <input name="recipientPhone" type="tel" inputmode="numeric" placeholder="เบอร์โทรผู้รับ" required>
+          <input name="houseNumber" placeholder="บ้านเลขที่ผู้รับ" required>
+          <textarea name="address" rows="3" placeholder="ที่อยู่ (ถนน ตำบล อำเภอ จังหวัด)" required></textarea>
+          <input name="mapLink" placeholder="หมุดแผนที่ (ลิงก์ Google Maps)">
+          <label class="check"><input type="checkbox" name="saveAddr"> บันทึกที่อยู่นี้ไว้ใช้ครั้งหน้า</label>
+          <button type="submit" class="btn order-btn">สั่งเลย</button>
+        </form>
+        <p id="parcelMsg" class="msg"></p>
+      </section>
+
+      <section id="pageJobs" class="page hidden">
+        <h2>งานของฉัน</h2>
+        <div id="myJobs" class="list"></div>
+      </section>
+
+      <section id="pageJobHistory" class="page hidden">
+        <h2>ประวัติงาน</h2>
+        <div id="jobHistoryList" class="list"></div>
+      </section>
+
+      <section id="pageOrders" class="page hidden">
+        <h2>คำสั่งใหม่ <span id="notifCount" class="notif-count"></span></h2>
+        <button type="button" id="readNotifBtn" class="btn small">เคลียร์แจ้งเตือน</button>
+
+        <h3 class="sub-h">รอรับออเดอร์</h3>
+        <div id="pendingOrders" class="list"></div>
+
+        <h3 class="sub-h">รอมอบหมายคนส่ง</h3>
+        <div id="newOrders" class="list"></div>
+      </section>
+
+      <section id="pageAllParcels" class="page hidden">
+        <h2>พัสดุทั้งหมด</h2>
+        <div id="allParcels" class="list"></div>
+      </section>
+
+      <section id="pageChat" class="page hidden">
+        <h2 id="chatTitle">ข้อความ</h2>
+        <button type="button" id="chatBackBtn" class="btn small hidden">กลับรายการแชท</button>
+        <div id="chatThreads" class="card-list"></div>
+        <div id="chatBox" class="chat-box hidden"></div>
+        <form id="chatForm" class="chat-form hidden">
+          <input name="text" placeholder="พิมพ์ข้อความ..." autocomplete="off" required>
+          <button type="submit" class="search-btn">ส่ง</button>
+        </form>
+      </section>
+
+      <section id="pageAccount" class="page hidden">
+        <h2>บัญชี</h2>
+        <div class="card account-card">
+          <p id="accName" class="acc-name"></p>
+          <p id="accPhone" class="acc-phone"></p>
+          <p id="accRole" class="acc-role"></p>
+        </div>
+
+        <h2>ที่อยู่ที่บันทึกไว้</h2>
+        <div id="addrList" class="card-list"></div>
+
+        <button type="button" id="logoutBtn" class="btn danger">ออกจากระบบ</button>
+      </section>
+    </main>
+
+    <nav id="bottomNav" class="bottom-nav"></nav>
+  </div>
 
   <script src="script.js"></script>
 </body>
