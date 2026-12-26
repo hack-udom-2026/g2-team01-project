@@ -36,28 +36,474 @@ const PAGES = {
 
 const NAV = {
   customer: [
-    ["home", "หน้าหลัก", "home", 0],
+    ["home", "หน้าแรก", "home", 0],
     ["myList", "ของฉัน", "list", 0],
     ["send", "ส่งพัสดุ", "boxSend", 1],
     ["chat", "ข้อความ", "chat", 0],
     ["account", "บัญชี", "person", 0],
   ],
   courier: [
-    ["home", "หน้าหลัก", "home", 0],
-    ["jobHistory", "ประวัติงาน", "list", 0],
+    ["home", "หน้าแรก", "home", 0],
+    ["jobHistory", "ประวัติ", "list", 0],
     ["jobs", "งานของฉัน", "truck", 1],
     ["chat", "ข้อความ", "chat", 0],
     ["account", "บัญชี", "person", 0],
   ],
   admin: [
-    ["home", "ภาพรวม", "home", 0],
+    ["home", "หน้าแรก", "home", 0],
     ["allParcels", "ทั้งหมด", "list", 0],
     ["orders", "คำสั่งใหม่", "bell", 1],
-    ["accessLogs", "ประวัติการเข้าใช้", "history", 0],
+    ["accessLogs", "ประวัติ", "history", 0],
     ["chat", "ข้อความ", "chat", 0],
     ["account", "บัญชี", "person", 0],
   ],
 };
+
+const NAV_TONE = {
+  home: "blue",
+  myList: "purple",
+  allParcels: "purple",
+  send: "orange",
+  jobs: "orange",
+  orders: "orange",
+  jobHistory: "green",
+  accessLogs: "green",
+  chat: "sky",
+  account: "pink",
+};
+
+const QR_EXP = new Array(512);
+const QR_LOG = new Array(256);
+{
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    QR_EXP[i] = x;
+    QR_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) QR_EXP[i] = QR_EXP[i - 255];
+}
+
+const QR_ALNUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+
+function qrMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return QR_EXP[QR_LOG[a] + QR_LOG[b]];
+}
+
+function qrRsEncode(data, ecLen) {
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const next = new Array(gen.length + 1).fill(0);
+    const root = QR_EXP[i];
+    for (let k = 0; k < gen.length; k++) {
+      next[k] ^= qrMul(gen[k], root);
+      next[k + 1] ^= gen[k];
+    }
+    gen = next;
+  }
+  const genHigh = [];
+  for (let k = 0; k < ecLen; k++) genHigh.push(gen[ecLen - 1 - k]);
+  const rem = new Array(ecLen).fill(0);
+  for (const byte of data) {
+    const factor = byte ^ rem[0];
+    rem.shift();
+    rem.push(0);
+    for (let k = 0; k < ecLen; k++) rem[k] ^= qrMul(genHigh[k], factor);
+  }
+  return rem;
+}
+
+function qrBits(text, dataCodewords) {
+  const bits = [];
+  const push = (val, len) => {
+    for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+  };
+  push(0b0010, 4);
+  push(text.length, 9);
+  for (let i = 0; i < text.length; i += 2) {
+    if (i + 1 < text.length) push(QR_ALNUM.indexOf(text[i]) * 45 + QR_ALNUM.indexOf(text[i + 1]), 11);
+    else push(QR_ALNUM.indexOf(text[i]), 6);
+  }
+  const cap = dataCodewords * 8;
+  for (let i = 0; i < 4 && bits.length < cap; i++) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+  const pads = [0xec, 0x11];
+  let pi = 0;
+  while (bits.length < cap) push(pads[pi++ % 2], 8);
+  const bytes = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let b = 0;
+    for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+    bytes.push(b);
+  }
+  return bytes;
+}
+
+function qrFormatBits(eclBits, mask) {
+  const data = (eclBits << 3) | mask;
+  let rem = data;
+  for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+  return ((data << 10) | rem) ^ 0x5412;
+}
+
+function qrMatrix(text) {
+  const upper = String(text || "").toUpperCase();
+  if (!upper.length) throw new Error("empty");
+  for (const ch of upper) {
+    if (QR_ALNUM.indexOf(ch) < 0) throw new Error("unsupported");
+  }
+  if (upper.length > 20) throw new Error("too long");
+  const version = upper.length <= 10 ? 1 : 2;
+  const size = 21 + 4 * (version - 1);
+  const dataCodewords = version === 1 ? 9 : 16;
+  const ecLen = version === 1 ? 17 : 28;
+  const data = qrBits(upper, dataCodewords);
+  const all = data.concat(qrRsEncode(data, ecLen));
+  const matrix = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+  const setFn = (x, y, dark) => {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    matrix[y][x] = dark;
+    fn[y][x] = true;
+  };
+  for (let i = 0; i < size; i++) {
+    setFn(6, i, i % 2 === 0);
+    setFn(i, 6, i % 2 === 0);
+  }
+  const finder = (cx, cy) => {
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const dist = Math.max(Math.abs(dx), Math.abs(dy));
+        setFn(cx + dx, cy + dy, dist !== 2 && dist !== 4);
+      }
+    }
+  };
+  finder(3, 3);
+  finder(size - 4, 3);
+  finder(3, size - 4);
+  if (version === 2) {
+    const cx = size - 7;
+    const cy = size - 7;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        setFn(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+      }
+    }
+  }
+  const mask = 0;
+  const fbits = qrFormatBits(2, mask);
+  const getBit = (v, i) => ((v >>> i) & 1) !== 0;
+  for (let i = 0; i <= 5; i++) setFn(8, i, getBit(fbits, i));
+  setFn(8, 7, getBit(fbits, 6));
+  setFn(8, 8, getBit(fbits, 7));
+  setFn(7, 8, getBit(fbits, 8));
+  for (let i = 9; i < 15; i++) setFn(14 - i, 8, getBit(fbits, i));
+  for (let i = 0; i < 8; i++) setFn(size - 1 - i, 8, getBit(fbits, i));
+  for (let i = 8; i < 15; i++) setFn(8, size - 15 + i, getBit(fbits, i));
+  setFn(8, size - 8, true);
+  const dataBits = [];
+  for (const b of all) {
+    for (let i = 7; i >= 0; i--) dataBits.push((b >>> i) & 1);
+  }
+  let bi = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const x = right - j;
+        const upward = ((right + 1) & 2) === 0;
+        const y = upward ? size - 1 - vert : vert;
+        if (!fn[y][x]) {
+          let bit = bi < dataBits.length ? dataBits[bi] : 0;
+          bi++;
+          if (mask === 0 && (x + y) % 2 === 0) bit ^= 1;
+          matrix[y][x] = bit === 1;
+        }
+      }
+    }
+  }
+  return matrix;
+}
+
+function getQrMatrix(code) {
+  const key = normalizeParcelCode(code);
+  if (!qrCache.has(key)) qrCache.set(key, qrMatrix(key));
+  return qrCache.get(key);
+}
+
+function normalizeParcelCode(value) {
+  const raw = String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!raw) return "";
+  if (/^\d{6}$/.test(raw)) return "DEM" + raw;
+  return raw;
+}
+
+function rememberParcel(p) {
+  if (p && p.code) parcelCache.set(p.code, p);
+}
+
+function codeLineHtml(code) {
+  const safe = escapeHtml(code);
+  return (
+    '<div class="code-line">' +
+    '<span class="code-label">เลขพัสดุ:</span>' +
+    '<span class="code">' + safe + "</span>" +
+    '<button type="button" class="copy-code-btn" data-code="' + safe + '">คัดลอก</button>' +
+    "</div>"
+  );
+}
+
+function detailHtml(p, opts = {}) {
+  const safeCode = escapeHtml(p.code);
+  const hasRecipient = !!(p.recipient_name || p.recipient_address || p.recipient_phone);
+  let meta = "";
+  if (hasRecipient) {
+    const addr = [p.recipient_house, p.recipient_address].filter(Boolean).map(escapeHtml).join(" · ");
+    meta =
+      '<div class="meta">' +
+      "ผู้รับ: " + escapeHtml(p.recipient_name || "-") + " (" + escapeHtml(p.recipient_phone || "-") + ")<br>" +
+      (addr ? addr + "<br>" : "") +
+      (p.map_link ? '<br>หมุดแผนที่: <a href="' + escapeHtml(p.map_link) + '" target="_blank" rel="noopener">เปิดแผนที่</a>' : "") +
+      (p.created_at ? "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) : "") +
+      "</div>";
+  } else if (opts.showLoginNote) {
+    meta =
+      '<div class="meta">' +
+      (p.created_at ? "เวลา: " + escapeHtml(thaiTime(p.created_at)) + "<br>" : "") +
+      '<span class="note-inline">เข้าสู่ระบบเพื่อดูที่อยู่และเบอร์ผู้รับ</span>' +
+      "</div>";
+  } else if (p.created_at) {
+    meta = '<div class="meta">เวลา: ' + escapeHtml(thaiTime(p.created_at)) + "</div>";
+  }
+  const itemLine =
+    "สินค้า: " + escapeHtml(p.item_name || "-") +
+    (p.weight != null && p.weight !== "" ? " · " + escapeHtml(p.weight) + " กก." : "") +
+    (p.total != null && p.total !== "" ? " · ยอดรวม " + escapeHtml(p.total) + " บาท" : "");
+  return (
+    '<div class="parcel detail-card">' +
+    '<div class="head">' +
+    codeLineHtml(p.code) +
+    '<span class="status ' + (STATUS_CLASS[p.status] || "s1") + '">' + escapeHtml(p.status || "-") + "</span>" +
+    "</div>" +
+    '<div class="item">' + itemLine + "</div>" +
+    meta +
+    '<div class="qr-panel">' +
+    '<div class="qr-box"><canvas class="qr-canvas" data-code="' + safeCode + '"></canvas></div>' +
+    '<div class="qr-actions">' +
+    '<p class="qr-title">QR เลขพัสดุ</p>' +
+    '<button type="button" class="btn save-slip-btn" data-code="' + safeCode + '">บันทึกใบพัสดุเป็นรูป</button>' +
+    "</div>" +
+    "</div>" +
+    "</div>"
+  );
+}
+
+function drawQrCanvas(canvas, code) {
+  let matrix;
+  try {
+    matrix = getQrMatrix(code);
+  } catch {
+    return;
+  }
+  const margin = 4;
+  const total = matrix.length + margin * 2;
+  const scale = Math.max(4, Math.floor(220 / total));
+  const px = total * scale;
+  canvas.width = px;
+  canvas.height = px;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, px, px);
+  ctx.fillStyle = "#0F172A";
+  for (let y = 0; y < matrix.length; y++) {
+    for (let x = 0; x < matrix.length; x++) {
+      if (matrix[y][x]) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale);
+    }
+  }
+}
+
+function initDetailWidgets(root) {
+  root.querySelectorAll(".qr-canvas").forEach((canvas) => {
+    drawQrCanvas(canvas, canvas.dataset.code);
+  });
+}
+
+function wrapCanvasText(ctx, text, maxWidth) {
+  const lines = [];
+  let line = "";
+  for (const ch of String(text)) {
+    if (line && ctx.measureText(line + ch).width > maxWidth) {
+      lines.push(line);
+      line = ch;
+    } else {
+      line += ch;
+    }
+  }
+  if (line || !lines.length) lines.push(line);
+  return lines;
+}
+
+function buildSlipCanvas(p) {
+  const matrix = getQrMatrix(p.code);
+  const W = 720;
+  const pad = 48;
+  const rows = [];
+  rows.push(["สินค้า", p.item_name || "-"]);
+  if (p.weight != null && p.weight !== "") rows.push(["น้ำหนัก", p.weight + " กก."]);
+  if (p.total != null && p.total !== "") rows.push(["ยอดรวม", p.total + " บาท"]);
+  rows.push(["สถานะ", p.status || "-"]);
+  if (p.recipient_name) rows.push(["ผู้รับ", p.recipient_name + (p.recipient_phone ? " (" + p.recipient_phone + ")" : "")]);
+  const addr = [p.recipient_house, p.recipient_address].filter(Boolean).join(" ");
+  if (addr) rows.push(["ที่อยู่", addr]);
+  if (p.created_at) rows.push(["วันที่สร้าง", thaiTime(p.created_at)]);
+
+  const canvas = document.createElement("canvas");
+  const measure = canvas.getContext("2d");
+  measure.font = '600 23px "Sarabun", sans-serif';
+  const valueX = pad + 150;
+  const maxValueWidth = W - valueX - pad;
+  const wrapped = rows.map(([label, value]) => ({
+    label,
+    lines: wrapCanvasText(measure, value, maxValueWidth),
+  }));
+  const lineH = 34;
+  let bodyH = 0;
+  for (const r of wrapped) bodyH += r.lines.length * lineH + 10;
+
+  const moduleSize = 8;
+  const qrTotal = matrix.length + 8;
+  const qrPx = qrTotal * moduleSize;
+  const framePad = 16;
+  const frameSize = qrPx + framePad * 2;
+  const qrTop = 112 + 30 + 26 + 60 + 24;
+  const dividerY = qrTop + frameSize + 24;
+  const detailsTop = dividerY + 36;
+  const H = detailsTop + bodyH + 46;
+
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "#3730A3";
+  ctx.fillRect(0, 0, W, 112);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '700 34px "Prompt", "Sarabun", sans-serif';
+  ctx.fillText("Dem Transport", pad, 56);
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.font = '500 20px "Sarabun", sans-serif';
+  ctx.fillText("ใบพัสดุ / Parcel Slip", pad, 88);
+
+  ctx.fillStyle = "#64748B";
+  ctx.font = '500 20px "Sarabun", sans-serif';
+  ctx.fillText("เลขพัสดุ:", pad, 172);
+  ctx.fillStyle = "#3730A3";
+  ctx.font = '700 48px "Prompt", "Sarabun", sans-serif';
+  ctx.fillText(String(p.code || ""), pad, 232);
+
+  const qrX = Math.round((W - frameSize) / 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(qrX, qrTop, frameSize, frameSize);
+  ctx.strokeStyle = "#E2E8F0";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(qrX, qrTop, frameSize, frameSize);
+  ctx.fillStyle = "#0F172A";
+  for (let y = 0; y < matrix.length; y++) {
+    for (let x = 0; x < matrix.length; x++) {
+      if (matrix[y][x]) {
+        ctx.fillRect(
+          qrX + framePad + (x + 4) * moduleSize,
+          qrTop + framePad + (y + 4) * moduleSize,
+          moduleSize,
+          moduleSize
+        );
+      }
+    }
+  }
+
+  ctx.strokeStyle = "#E2E8F0";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(pad, dividerY);
+  ctx.lineTo(W - pad, dividerY);
+  ctx.stroke();
+
+  let y = detailsTop;
+  for (const r of wrapped) {
+    ctx.fillStyle = "#64748B";
+    ctx.font = '500 20px "Sarabun", sans-serif';
+    ctx.fillText(r.label, pad, y);
+    ctx.fillStyle = "#0F172A";
+    ctx.font = '600 23px "Sarabun", sans-serif';
+    for (const line of r.lines) {
+      ctx.fillText(line, valueX, y);
+      y += lineH;
+    }
+    y += 10;
+  }
+
+  ctx.fillStyle = "#94A3B8";
+  ctx.font = '400 18px "Sarabun", sans-serif';
+  ctx.fillText("ติดตามสถานะได้ที่ Dem Transport ด้วยเลขพัสดุนี้", pad, H - 24);
+
+  return canvas;
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function saveSlipImage(code) {
+  const key = normalizeParcelCode(code);
+  const p = parcelCache.get(key) || parcelCache.get(code);
+  if (!p) return Promise.reject(new Error("ไม่พบข้อมูลพัสดุ"));
+  let canvas;
+  try {
+    canvas = buildSlipCanvas(p);
+  } catch {
+    return Promise.reject(new Error("สร้างรูปไม่สำเร็จ"));
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error("สร้างรูปไม่สำเร็จ"));
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "parcel-" + key + ".png";
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      resolve(true);
+    }, "image/png");
+  });
+}
 
 function loadToken() {
   try { return localStorage.getItem("dem_token") || ""; } catch { return ""; }
@@ -80,6 +526,8 @@ let savedAddrs = [];
 let currentPage = "home";
 let firstPoll = true;
 const lastNotifIds = new Set();
+const parcelCache = new Map();
+const qrCache = new Map();
 
 let audioCtx = null;
 let masterGain = null;
@@ -227,6 +675,11 @@ async function pollAdmin() {
   $("#notifCount").textContent = count ? String(count) : "";
   $("#topNotif").textContent = count ? String(count) : "";
   $("#topNotif").classList.toggle("hidden", !count);
+  const navBadge = document.querySelector('.nav-item[data-page="orders"] .nav-badge');
+  if (navBadge) {
+    navBadge.textContent = count ? String(count) : "";
+    navBadge.classList.toggle("hidden", !count);
+  }
   if (!firstPoll && fresh.length) {
     startAlarm();
     for (const n of fresh) toast(n.message);
@@ -328,12 +781,15 @@ $("#forgotForm").addEventListener("submit", async (e) => {
 function buildNav() {
   const nav = $("#bottomNav");
   nav.innerHTML = "";
-  for (const [key, label, icon, center] of NAV[user.role]) {
+  for (const [key, label, icon] of NAV[user.role]) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "nav-item" + (center ? " center" : "");
+    btn.className = "nav-item tone-" + (NAV_TONE[key] || "blue");
     btn.dataset.page = key;
-    btn.innerHTML = ICONS[icon] + "<span>" + label + "</span>";
+    btn.innerHTML =
+      '<span class="nav-icon">' + ICONS[icon] +
+      (key === "orders" ? '<span class="nav-badge hidden"></span>' : "") +
+      '</span><span class="nav-label">' + label + "</span>";
     btn.addEventListener("click", () => showPage(key));
     nav.append(btn);
   }
@@ -353,7 +809,14 @@ function showPage(key) {
     if (user.role === "admin") renderAdminHome().catch(() => {});
   }
   if (key === "myList") renderMyList().catch(() => {});
-  if (key === "send") loadAddrSelect().catch(() => {});
+  if (key === "send") {
+    const os = $("#orderSuccess");
+    if (os) {
+      os.classList.add("hidden");
+      os.innerHTML = "";
+    }
+    loadAddrSelect().catch(() => {});
+  }
   if (key === "jobs") renderJobs().catch(() => {});
   if (key === "jobHistory") renderJobHistory().catch(() => {});
   if (key === "orders") loadOrders().catch(() => {});
@@ -544,12 +1007,13 @@ function renderParcelList(selector, parcels, emptyText, opts = {}) {
 }
 
 function parcelCard(p, opts = {}) {
+  rememberParcel(p);
   const showSender = (opts.forceSender || (user && user.role !== "customer")) && p.customer_name;
   const el = document.createElement("div");
   el.className = "parcel";
   let html =
     '<div class="head">' +
-    '<span class="code">' + escapeHtml(p.code) + "</span>" +
+    codeLineHtml(p.code) +
     '<span class="status ' + (STATUS_CLASS[p.status] || "s1") + '">' + escapeHtml(p.status) + "</span>" +
     "</div>" +
     '<div class="item">สินค้า: ' + escapeHtml(p.item_name || "-") + (p.weight ? " · " + p.weight + " กก." : "") +
@@ -612,11 +1076,12 @@ function renderPending(orders) {
     return;
   }
   for (const p of orders) {
+    rememberParcel(p);
     const el = document.createElement("div");
     el.className = "parcel";
     el.innerHTML =
       '<div class="head">' +
-      '<span class="code">' + escapeHtml(p.code) + "</span>" +
+      codeLineHtml(p.code) +
       '<span class="status ' + (STATUS_CLASS[p.status] || "s1") + '">' + escapeHtml(p.status) + "</span>" +
       "</div>" +
       '<div class="item">สินค้า: ' + escapeHtml(p.item_name || "-") + (p.weight ? " · " + p.weight + " กก." : "") +
@@ -665,11 +1130,12 @@ function renderNewOrders(orders, couriers) {
     return;
   }
   for (const p of orders) {
+    rememberParcel(p);
     const el = document.createElement("div");
     el.className = "parcel";
     el.innerHTML =
       '<div class="head">' +
-      '<span class="code">' + escapeHtml(p.code) + "</span>" +
+      codeLineHtml(p.code) +
       '<span class="status ' + (STATUS_CLASS[p.status] || "s1") + '">' + escapeHtml(p.status) + "</span>" +
       "</div>" +
       '<div class="item">สินค้า: ' + escapeHtml(p.item_name || "-") + " · ยอดรวม " + p.total + " บาท</div>" +
@@ -816,6 +1282,9 @@ $("#parcelForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const submitBtn = e.target.querySelector('button[type="submit"]');
   submitBtn.disabled = true;
+  const successBox = $("#orderSuccess");
+  successBox.classList.add("hidden");
+  successBox.innerHTML = "";
   try {
     const f = formData(e.target);
     const p = await api("/parcels", { method: "POST", body: f });
@@ -831,7 +1300,11 @@ $("#parcelForm").addEventListener("submit", async (e) => {
     }
     e.target.reset();
     $("#quoteTotal").textContent = "";
-    showMsg($("#parcelMsg"), "ส่งคำสั่งซื้อแล้ว เลขพัสดุ " + p.code + " ยอดรวม " + p.total + " บาท สถานะ: รอแอดมินรับ", true);
+    showMsg($("#parcelMsg"), "", true);
+    rememberParcel(p);
+    successBox.innerHTML = "<h2>ส่งคำสั่งซื้อสำเร็จ</h2>" + detailHtml(p);
+    successBox.classList.remove("hidden");
+    initDetailWidgets(successBox);
     await renderRecent();
     await loadAddrSelect();
   } catch (err) {
@@ -897,19 +1370,10 @@ async function doTrack(code, resultSel, msgSel) {
   box.innerHTML = "";
   showMsg($(msgSel), "", true);
   try {
-    const p = await api("/track/" + encodeURIComponent(code));
-    box.innerHTML =
-      '<div class="parcel">' +
-      '<div class="head"><span class="code">' + escapeHtml(p.code) + "</span>" +
-      '<span class="status ' + (STATUS_CLASS[p.status] || "s1") + '">' + escapeHtml(p.status) + "</span></div>" +
-      '<div class="item">สินค้า: ' + escapeHtml(p.item_name || "-") + (p.weight ? " · " + p.weight + " กก." : "") + "</div>" +
-      (p.recipient_address
-        ? '<div class="meta">ผู้รับ: ' + escapeHtml(p.recipient_name) + " (" + escapeHtml(p.recipient_phone) + ")<br>" +
-          escapeHtml(p.recipient_house) + " · " + escapeHtml(p.recipient_address) +
-          (p.map_link ? '<br>หมุดแผนที่: <a href="' + escapeHtml(p.map_link) + '" target="_blank" rel="noopener">เปิดแผนที่</a>' : "") +
-          "</div>"
-        : '<p class="note">เข้าสู่ระบบเพื่อดูที่อยู่และเบอร์ผู้รับ</p>') +
-      "</div>";
+    const p = await api("/track/" + encodeURIComponent(normalizeParcelCode(code)));
+    rememberParcel(p);
+    box.innerHTML = detailHtml(p, { showLoginNote: true });
+    initDetailWidgets(box);
   } catch (err) {
     showMsg($(msgSel), err.message, false);
   }
@@ -1064,6 +1528,43 @@ $("#installBtn").addEventListener("click", async () => {
   const { outcome } = await deferredInstall.userChoice;
   deferredInstall = null;
   if (outcome !== "accepted") $("#installBtn").classList.add("hidden");
+});
+
+document.addEventListener("click", async (e) => {
+  const copyBtn = e.target.closest(".copy-code-btn");
+  if (copyBtn) {
+    const code = copyBtn.dataset.code || "";
+    const ok = await copyTextToClipboard(code);
+    copyBtn.textContent = ok ? "คัดลอกแล้ว" : "คัดลอก";
+    if (ok) {
+      copyBtn.classList.add("copied");
+      clearTimeout(copyBtn._timer);
+      copyBtn._timer = setTimeout(() => {
+        copyBtn.textContent = "คัดลอก";
+        copyBtn.classList.remove("copied");
+      }, 1600);
+    }
+    return;
+  }
+  const saveBtn = e.target.closest(".save-slip-btn");
+  if (saveBtn) {
+    const code = saveBtn.dataset.code || "";
+    const original = "บันทึกใบพัสดุเป็นรูป";
+    saveBtn.disabled = true;
+    try {
+      await saveSlipImage(code);
+      saveBtn.textContent = "บันทึกแล้ว";
+      clearTimeout(saveBtn._timer);
+      saveBtn._timer = setTimeout(() => {
+        saveBtn.textContent = original;
+        saveBtn.disabled = false;
+      }, 1800);
+    } catch (err) {
+      saveBtn.textContent = original;
+      saveBtn.disabled = false;
+      alert(err.message || "บันทึกไม่สำเร็จ");
+    }
+  }
 });
 
 document.querySelectorAll(".privacy-open").forEach((btn) => {
