@@ -528,6 +528,10 @@ let firstPoll = true;
 const lastNotifIds = new Set();
 const parcelCache = new Map();
 const qrCache = new Map();
+let qrScanner = null;
+let qrLibPromise = null;
+let qrScanTargetBtn = null;
+let qrScanHandling = false;
 
 let audioCtx = null;
 let masterGain = null;
@@ -1026,7 +1030,8 @@ function parcelCard(p, opts = {}) {
     (p.map_link ? '<br>หมุดแผนที่: <a href="' + escapeHtml(p.map_link) + '" target="_blank" rel="noopener">เปิดแผนที่</a>' : "") +
     (p.status === "ปฏิเสธ" && p.reject_reason ? '<br>เหตุผลที่ปฏิเสธ: ' + escapeHtml(p.reject_reason) : "") +
     "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) +
-    "</div>";
+    "</div>" +
+    '<div class="parcel-tools"><button type="button" class="detail-open-btn" data-code="' + escapeHtml(p.code) + '">QR / บันทึกใบพัสดุ</button></div>';
   if (opts.jobBtns) {
     const mapsUrl = p.map_link || "https://www.google.com/maps/search/?api=1&query=" +
       encodeURIComponent(p.recipient_house + " " + p.recipient_address);
@@ -1091,6 +1096,7 @@ function renderPending(orders) {
       escapeHtml(p.recipient_house) + " · " + escapeHtml(p.recipient_address) +
       "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) +
       "</div>" +
+      '<div class="parcel-tools"><button type="button" class="detail-open-btn" data-code="' + escapeHtml(p.code) + '">QR / บันทึกใบพัสดุ</button></div>' +
       '<div class="order-actions">' +
       '<button type="button" class="btn accept-btn" data-id="' + p.id + '">รับ</button>' +
       '<button type="button" class="btn reject-btn" data-id="' + p.id + '">ปฏิเสธ</button>' +
@@ -1145,6 +1151,7 @@ function renderNewOrders(orders, couriers) {
       escapeHtml(p.recipient_house) + " · " + escapeHtml(p.recipient_address) +
       "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) +
       "</div>" +
+      '<div class="parcel-tools"><button type="button" class="detail-open-btn" data-code="' + escapeHtml(p.code) + '">QR / บันทึกใบพัสดุ</button></div>' +
       (couriers.length
         ? '<div class="assign-row"><select class="assign-select" data-id="' + p.id + '">' +
           couriers.map((c) => '<option value="' + c.id + '">' + escapeHtml(c.name) + " (" + escapeHtml(c.phone) + ")</option>").join("") +
@@ -1397,6 +1404,218 @@ $("#homeSearchForm").addEventListener("submit", (e) => {
   doTrack(code, "#trackResult", "#trackMsg");
 });
 
+function qrScanContext(btn) {
+  const form = btn && btn.closest("form");
+  if (!form) return null;
+  if (form.id === "publicTrackForm") {
+    return { input: form.querySelector('input[name="code"]'), result: "#publicTrackResult", msg: "#publicTrackMsg" };
+  }
+  if (form.id === "trackForm") {
+    return { input: form.querySelector('input[name="code"]'), result: "#trackResult", msg: "#trackMsg" };
+  }
+  if (form.id === "homeSearchForm") {
+    return {
+      input: document.querySelector('#trackForm input[name="code"]'),
+      result: "#trackResult",
+      msg: "#trackMsg",
+      openTrack: true,
+    };
+  }
+  return null;
+}
+
+const QR_LIB_URLS = [
+  "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js",
+  "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js",
+];
+
+function loadQrScript(url) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = url;
+    script.async = true;
+    script.onload = () => {
+      if (window.Html5Qrcode) resolve(window.Html5Qrcode);
+      else reject(new Error("load failed"));
+    };
+    script.onerror = () => reject(new Error("load failed"));
+    document.head.append(script);
+  });
+}
+
+function loadQrScannerLib() {
+  if (window.Html5Qrcode) return Promise.resolve(window.Html5Qrcode);
+  if (!qrLibPromise) {
+    qrLibPromise = (async () => {
+      for (const url of QR_LIB_URLS) {
+        try {
+          return await loadQrScript(url);
+        } catch {}
+      }
+      throw new Error("โหลดไลบรารีสแกนไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต");
+    })().catch((err) => {
+      qrLibPromise = null;
+      throw err;
+    });
+  }
+  return qrLibPromise;
+}
+
+async function stopQrScanner() {
+  if (!qrScanner) return;
+  const scanner = qrScanner;
+  qrScanner = null;
+  try {
+    await scanner.stop();
+  } catch {}
+  try {
+    await scanner.clear();
+  } catch {}
+}
+
+async function closeQrScanner() {
+  await stopQrScanner();
+  const overlay = $("#qrScannerOverlay");
+  if (overlay) overlay.classList.add("hidden");
+  const reader = $("#qrReader");
+  if (reader) reader.innerHTML = "";
+  const fileInput = $("#qrFileInput");
+  if (fileInput) fileInput.value = "";
+}
+
+function qrCameraErrorMessage(err) {
+  const text = String(err && (err.name || err.message) || err || "");
+  if (/NotAllowed|Permission|denied/i.test(text)) {
+    return "ไม่ได้รับอนุญาตให้ใช้กล้อง กรุณาอนุญาตกล้อง (Camera) ในการตั้งค่าเบราว์เซอร์ แล้วลองอีกครั้ง หรือเปิดใน Chrome / Safari";
+  }
+  if (/NotFound|DevicesNotFound|device not found|no camera/i.test(text)) {
+    return "ไม่พบกล้องหลังบนอุปกรณ์นี้ ลองใช้ปุ่ม 'เลือกรูป QR จากเครื่อง' หรือเปิดใน Chrome / Safari";
+  }
+  if (/NotSupported|SecurityError|insecure|getUserMedia/i.test(text)) {
+    return "เบราว์เซอร์นี้เปิดกล้องไม่ได้ กรุณาเปิดผ่าน HTTPS ใน Chrome / Safari หรือใช้ปุ่ม 'เลือกรูป QR จากเครื่อง'";
+  }
+  return "เปิดกล้องไม่ได้ กรุณาอนุญาตกล้องในเบราว์เซอร์ หรือเปิดใน Chrome / Safari (หรือใช้ปุ่ม 'เลือกรูป QR จากเครื่อง')";
+}
+
+function applyScannedCode(code, btn) {
+  const ctx = qrScanContext(btn);
+  if (!ctx) return;
+  if (ctx.openTrack) showPage("track");
+  if (ctx.input) ctx.input.value = code;
+  doTrack(code, ctx.result, ctx.msg);
+  setTimeout(() => {
+    const result = document.querySelector(ctx.result);
+    if (result) result.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, 400);
+}
+
+async function handleScannedParcelCode(decodedText) {
+  if (qrScanHandling) return;
+  qrScanHandling = true;
+  try {
+    const code = normalizeParcelCode(decodedText);
+    if (!/^DEM\d{6}$/.test(code)) {
+      const msg = $("#qrScanMsg");
+      if (msg) {
+        msg.className = "msg error";
+        msg.textContent = "QR นี้ไม่ใช่เลขพัสดุ DEM ของ Dem Transport";
+      }
+      return;
+    }
+    const btn = qrScanTargetBtn;
+    await closeQrScanner();
+    applyScannedCode(code, btn);
+  } finally {
+    qrScanHandling = false;
+  }
+}
+
+async function openQrScanner(btn) {
+  qrScanTargetBtn = btn;
+  const overlay = $("#qrScannerOverlay");
+  const msg = $("#qrScanMsg");
+  overlay.classList.remove("hidden");
+  msg.className = "note";
+  msg.textContent = "กำลังเปิดกล้องหลัง...";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    msg.className = "msg error";
+    msg.textContent = "เบราว์เซอร์นี้เปิดกล้องไม่ได้ กรุณาใช้ Chrome / Safari (ผ่าน HTTPS) หรือกด 'เลือกรูป QR จากเครื่อง'";
+    return;
+  }
+  try {
+    await stopQrScanner();
+    const Html5Qrcode = await loadQrScannerLib();
+    msg.textContent = "กำลังเปิดกล้องหลัง... โปรดอนุญาตการใช้กล้อง";
+    const config = {
+      fps: 10,
+      qrbox: (w, h) => {
+        const size = Math.max(120, Math.floor(Math.min(w, h) * 0.7));
+        return { width: size, height: size };
+      },
+      aspectRatio: 1.0,
+    };
+    const onScan = (text) => handleScannedParcelCode(text);
+    const skip = () => {};
+    qrScanner = new Html5Qrcode("qrReader", { verbose: false });
+    try {
+      await qrScanner.start({ facingMode: "environment" }, config, onScan, skip);
+    } catch (firstErr) {
+      const errText = String(firstErr && (firstErr.name || firstErr.message) || firstErr);
+      if (/NotAllowed|Permission|denied/i.test(errText)) throw firstErr;
+      await stopQrScanner();
+      const cameras = await Html5Qrcode.getCameras().catch(() => []);
+      const rear = cameras.find((c) => /back|rear|environment|หลัง/i.test(c.label || "")) || cameras[cameras.length - 1];
+      if (!rear) throw firstErr;
+      qrScanner = new Html5Qrcode("qrReader", { verbose: false });
+      await qrScanner.start(rear.id, config, onScan, skip);
+    }
+    msg.className = "note";
+    msg.textContent = "เล็ง QR เลขพัสดุให้อยู่ในกรอบ ระบบจะเปิดรายละเอียดให้ทันที";
+  } catch (err) {
+    await stopQrScanner();
+    msg.className = "msg error";
+    msg.textContent = err && /โหลด/.test(err.message || "") ? err.message : qrCameraErrorMessage(err);
+  }
+}
+
+async function scanQrFile(file) {
+  const msg = $("#qrScanMsg");
+  msg.className = "note";
+  msg.textContent = "กำลังอ่าน QR จากรูป...";
+  try {
+    await stopQrScanner();
+    const Html5Qrcode = await loadQrScannerLib();
+    qrScanner = new Html5Qrcode("qrReader", { verbose: false });
+    const text = await qrScanner.scanFile(file, false);
+    await handleScannedParcelCode(text);
+  } catch (err) {
+    await stopQrScanner();
+    const raw = String(err && err.message || "");
+    msg.className = "msg error";
+    msg.textContent = /โหลด/.test(raw)
+      ? raw
+      : "อ่าน QR จากรูปไม่สำเร็จ ลองเลือกรูป QR ที่ชัดขึ้น";
+  }
+}
+
+async function openParcelDetail(code) {
+  const key = normalizeParcelCode(code);
+  let p = parcelCache.get(code) || parcelCache.get(key);
+  if (!p) {
+    try {
+      p = await api("/track/" + encodeURIComponent(key));
+      rememberParcel(p);
+    } catch (err) {
+      alert(err.message);
+      return;
+    }
+  }
+  const body = $("#parcelDetailBody");
+  body.innerHTML = detailHtml(p);
+  initDetailWidgets(body);
+  $("#parcelDetailOverlay").classList.remove("hidden");
+}
+
 async function openChat() {
   chatWith = 0;
   if (user.role === "admin") await renderThreads();
@@ -1531,6 +1750,16 @@ $("#installBtn").addEventListener("click", async () => {
 });
 
 document.addEventListener("click", async (e) => {
+  const detailBtn = e.target.closest(".detail-open-btn");
+  if (detailBtn) {
+    await openParcelDetail(detailBtn.dataset.code || "");
+    return;
+  }
+  const scanBtn = e.target.closest(".scan-qr-btn");
+  if (scanBtn) {
+    openQrScanner(scanBtn);
+    return;
+  }
   const copyBtn = e.target.closest(".copy-code-btn");
   if (copyBtn) {
     const code = copyBtn.dataset.code || "";
@@ -1565,6 +1794,21 @@ document.addEventListener("click", async (e) => {
       alert(err.message || "บันทึกไม่สำเร็จ");
     }
   }
+});
+
+$("#qrCloseBtn").addEventListener("click", closeQrScanner);
+$("#qrScannerOverlay").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeQrScanner();
+});
+$("#qrFileBtn").addEventListener("click", () => $("#qrFileInput").click());
+$("#qrFileInput").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (file) scanQrFile(file);
+});
+$("#detailCloseBtn").addEventListener("click", () => $("#parcelDetailOverlay").classList.add("hidden"));
+$("#parcelDetailOverlay").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden");
 });
 
 document.querySelectorAll(".privacy-open").forEach((btn) => {

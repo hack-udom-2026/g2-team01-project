@@ -112,6 +112,7 @@
             <input name="code" placeholder="เช่น DEM123456" required>
           </span>
         </label>
+        <button type="button" class="scan-qr-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3"/><path d="M16 4h3a1 1 0 0 1 1 1v3"/><path d="M20 16v3a1 1 0 0 1-1 1h-3"/><path d="M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span>สแกน QR</span></button>
         <button type="submit" class="btn">ตรวจสอบ</button>
       </form>
       <p id="publicTrackMsg" class="msg"></p>
@@ -153,6 +154,7 @@
               <input name="code" placeholder="เช่น DEM123456" required>
             </span>
           </label>
+          <button type="button" class="scan-qr-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3"/><path d="M16 4h3a1 1 0 0 1 1 1v3"/><path d="M20 16v3a1 1 0 0 1-1 1h-3"/><path d="M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span>สแกน QR</span></button>
           <button type="submit" class="search-btn">ค้นหา</button>
         </form>
 
@@ -229,6 +231,7 @@
               <input name="code" placeholder="เช่น DEM123456" required>
             </span>
           </label>
+          <button type="button" class="scan-qr-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3"/><path d="M16 4h3a1 1 0 0 1 1 1v3"/><path d="M20 16v3a1 1 0 0 1-1 1h-3"/><path d="M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span>สแกน QR</span></button>
           <button type="submit" class="search-btn">ตรวจสอบ</button>
         </form>
         <p id="trackMsg" class="msg"></p>
@@ -422,6 +425,30 @@
     </main>
 
     <nav id="bottomNav" class="bottom-nav"></nav>
+  </div>
+
+  <div id="qrScannerOverlay" class="overlay hidden">
+    <div class="overlay-card scanner-card">
+      <h2>สแกน QR เลขพัสดุ</h2>
+      <p id="qrScanMsg" class="note">กำลังเปิดกล้องหลัง...</p>
+      <div id="qrReader" class="qr-reader"></div>
+      <p class="note">ถ้าเปิดกล้องไม่ได้ กรุณาอนุญาตกล้องในเบราว์เซอร์ หรือเปิดใน Chrome / Safari</p>
+      <div class="scanner-actions">
+        <button type="button" id="qrFileBtn" class="btn small">เลือกรูป QR จากเครื่อง</button>
+        <button type="button" id="qrCloseBtn" class="btn small">ปิด</button>
+      </div>
+      <input type="file" id="qrFileInput" accept="image/*" class="hidden">
+    </div>
+  </div>
+
+  <div id="parcelDetailOverlay" class="overlay hidden">
+    <div class="overlay-card detail-overlay-card">
+      <div class="detail-overlay-head">
+        <h2>รายละเอียดพัสดุ</h2>
+        <button type="button" id="detailCloseBtn" class="btn small">ปิด</button>
+      </div>
+      <div id="parcelDetailBody"></div>
+    </div>
   </div>
 
   <div id="privacyOverlay" class="overlay hidden">
