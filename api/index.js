@@ -4,7 +4,7 @@ import { httpServerHandler } from "cloudflare:node";
 import { env } from "cloudflare:workers";
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "512kb" }));
 
 const ROLES = ["customer", "courier", "admin"];
 const STATUSES = ["รับพัสดุ", "รอแอดมินรับ", "รับออเดอร์แล้ว", "กำลังขนส่ง", "กำลังนำจ่าย", "ส่งสำเร็จ"];
@@ -86,7 +86,38 @@ async function notifyAdminsText(message) {
 }
 
 function publicUser(row) {
-  return { id: row.id, name: row.name, phone: row.phone, role: row.role };
+  return { id: row.id, name: row.name, phone: row.phone, role: row.role, avatar: row.avatar || null };
+}
+
+const AVATAR_MAX_BYTES = 100 * 1024;
+
+function parseAvatarDataUrl(value) {
+  const raw = typeof value === "string" ? value : "";
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(raw);
+  if (!m) return { error: "รองรับเฉพาะไฟล์ JPG, PNG หรือ WebP" };
+  const type = m[1];
+  let bin;
+  try {
+    bin = atob(m[2]);
+  } catch {
+    return { error: "ไฟล์รูปไม่ถูกต้อง" };
+  }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  if (!bytes.length) return { error: "ไฟล์รูปไม่ถูกต้อง" };
+  if (bytes.length > AVATAR_MAX_BYTES) return { error: "ไฟล์รูปต้องมีขนาดไม่เกิน 100KB" };
+  let ok = false;
+  if (type === "jpeg") {
+    ok = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  } else if (type === "png") {
+    ok = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  } else if (type === "webp") {
+    ok = bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  }
+  if (!ok) return { error: "ไฟล์รูปไม่ถูกต้อง" };
+  return { dataUrl: "data:image/" + type + ";base64," + m[2] };
 }
 
 async function getRate() {
@@ -102,10 +133,14 @@ async function init() {
     phone TEXT NOT NULL UNIQUE,
     password TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'customer',
+    avatar TEXT,
     created_at TEXT DEFAULT (datetime('now'))
   )`).run();
   try {
     await env.DB.prepare("ALTER TABLE users RENAME COLUMN password_hash TO password").run();
+  } catch {}
+  try {
+    await env.DB.prepare("ALTER TABLE users ADD COLUMN avatar TEXT").run();
   } catch {}
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
@@ -239,7 +274,7 @@ async function authUser(req) {
   const header = req.headers.authorization || "";
   if (!header.startsWith("Bearer ")) return null;
   return env.DB.prepare(
-    `SELECT users.id, users.name, users.phone, users.role, sessions.token
+    `SELECT users.id, users.name, users.phone, users.role, users.avatar, sessions.token
        FROM sessions JOIN users ON users.id = sessions.user_id
       WHERE sessions.token = ?`
   ).bind(header.slice(7)).first();
@@ -270,7 +305,7 @@ app.post("/api/auth/register", async (req, res) => {
   try {
     const r = await env.DB.prepare("INSERT INTO users (name, phone, password, role) VALUES (?, ?, ?, 'customer')")
       .bind(name.trim(), phone, await hashPassword(String(password))).run();
-    const created = { id: r.meta.last_row_id, name: name.trim(), phone, role: "customer" };
+    const created = { id: r.meta.last_row_id, name: name.trim(), phone, role: "customer", avatar: null };
     await recordAccessLog({
       userId: created.id, name: created.name, phone: created.phone, role: created.role,
       event: "register", device: getDevice(req),
@@ -322,6 +357,22 @@ app.post("/api/auth/forgot", async (req, res) => {
 
 app.get("/api/me", requireAuth(), (req, res) => res.json({ user: publicUser(req.user) }));
 
+app.put("/api/me/avatar", requireAuth(), async (req, res) => {
+  const parsed = parseAvatarDataUrl(req.body?.avatar);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const row = await env.DB.prepare(
+    "UPDATE users SET avatar = ? WHERE id = ? RETURNING id, name, phone, role, avatar"
+  ).bind(parsed.dataUrl, req.user.id).first();
+  res.json({ user: publicUser(row) });
+});
+
+app.delete("/api/me/avatar", requireAuth(), async (req, res) => {
+  const row = await env.DB.prepare(
+    "UPDATE users SET avatar = NULL WHERE id = ? RETURNING id, name, phone, role, avatar"
+  ).bind(req.user.id).first();
+  res.json({ user: publicUser(row) });
+});
+
 app.post("/api/auth/logout", requireAuth(), async (req, res) => {
   await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(req.user.token).run();
   await recordAccessLog({
@@ -332,7 +383,7 @@ app.post("/api/auth/logout", requireAuth(), async (req, res) => {
 });
 
 app.get("/api/users", requireAuth(["admin"]), async (req, res) => {
-  const { results } = await env.DB.prepare("SELECT id, name, phone, role FROM users ORDER BY id").all();
+  const { results } = await env.DB.prepare("SELECT id, name, phone, role, avatar FROM users ORDER BY id").all();
   res.json(results);
 });
 
@@ -349,7 +400,7 @@ app.put("/api/users/:id/role", requireAuth(["admin"]), async (req, res) => {
     const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
     if ((row?.n || 0) <= 1) return res.status(400).json({ error: "ต้องมีแอดมินอย่างน้อย 1 คนในระบบ" });
   }
-  const row = await env.DB.prepare("UPDATE users SET role = ? WHERE id = ? RETURNING id, name, phone, role")
+  const row = await env.DB.prepare("UPDATE users SET role = ? WHERE id = ? RETURNING id, name, phone, role, avatar")
     .bind(role, userId).first();
   if (!row) return res.status(404).json({ error: "ไม่พบผู้ใช้นี้" });
   res.json(row);
@@ -566,7 +617,7 @@ app.get("/api/messages", requireAuth(), async (req, res) => {
   const withId = req.user.role === "admin" ? Number(req.query.with || 0) : req.user.id;
   if (req.user.role === "admin" && !withId) return res.status(400).json({ error: "ระบุผู้ที่คุยด้วย" });
   const { results } = await env.DB.prepare(
-    `SELECT m.*, u.name AS sender_name FROM messages m JOIN users u ON u.id = m.sender_id
+    `SELECT m.*, u.name AS sender_name, u.avatar AS sender_avatar FROM messages m JOIN users u ON u.id = m.sender_id
       WHERE (m.sender_id = ? AND m.receiver_id = 0) OR m.receiver_id = ? ORDER BY m.id`
   ).bind(withId, withId).all();
   if (req.user.role === "admin") {
@@ -579,7 +630,7 @@ app.get("/api/messages", requireAuth(), async (req, res) => {
 
 app.get("/api/messages/threads", requireAuth(["admin"]), async (req, res) => {
   const { results } = await env.DB.prepare(
-    `SELECT m.sender_id, u.name, u.phone, m.text, m.created_at
+    `SELECT m.sender_id, u.name, u.phone, u.avatar, m.text, m.created_at
        FROM messages m JOIN users u ON u.id = m.sender_id
       WHERE m.id IN (SELECT MAX(id) FROM messages WHERE receiver_id = 0 GROUP BY sender_id)
       ORDER BY m.id DESC`

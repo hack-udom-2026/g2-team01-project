@@ -532,6 +532,7 @@ let qrScanner = null;
 let qrLibPromise = null;
 let qrScanTargetBtn = null;
 let qrScanHandling = false;
+let pendingAvatar = null;
 
 let audioCtx = null;
 let masterGain = null;
@@ -717,6 +718,148 @@ function escapeHtml(value) {
   ));
 }
 
+function avatarHtml(name, avatar) {
+  if (avatar) return '<img src="' + escapeHtml(avatar) + '" alt="">';
+  const initial = String(name || "").trim().charAt(0).toUpperCase();
+  return "<span>" + escapeHtml(initial || "?") + "</span>";
+}
+
+function renderAvatarEl(el, name, avatar) {
+  if (!el) return;
+  el.innerHTML = avatarHtml(name, avatar);
+  el.classList.toggle("has-img", !!avatar);
+}
+
+function refreshAvatarUI() {
+  if (!user) return;
+  renderAvatarEl($("#userAvatar"), user.name, user.avatar);
+  renderAvatarEl($("#profileAvatar"), user.name, user.avatar);
+  const removeBtn = $("#removeAvatarBtn");
+  if (removeBtn) removeBtn.classList.toggle("hidden", !user.avatar);
+}
+
+function setAvatarMsg(text, ok) {
+  const el = $("#avatarMsg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "msg" + (text ? (ok ? " success" : " error") : "");
+}
+
+function resetAvatarUI() {
+  pendingAvatar = null;
+  const previewBox = $("#avatarPreviewBox");
+  if (previewBox) previewBox.classList.add("hidden");
+  const actions = $("#avatarActions");
+  if (actions) actions.classList.remove("hidden");
+  const menu = $("#avatarSourceMenu");
+  if (menu) menu.classList.add("hidden");
+  const preview = $("#avatarPreview");
+  if (preview) preview.innerHTML = "";
+  const input = $("#avatarInput");
+  if (input) input.value = "";
+  const cam = $("#avatarCameraInput");
+  if (cam) cam.value = "";
+}
+
+function renderProfile() {
+  if (!user) return;
+  resetAvatarUI();
+  refreshAvatarUI();
+  setAvatarMsg("", true);
+}
+
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("อ่านไฟล์รูปไม่สำเร็จ"));
+    };
+    img.src = url;
+  });
+}
+
+async function processAvatarFile(file) {
+  if (!file) throw new Error("ไม่พบไฟล์รูป");
+  const allowed = ["image/jpeg", "image/png", "image/webp"];
+  if (!allowed.includes(file.type)) throw new Error("รองรับเฉพาะไฟล์ JPG, PNG หรือ WebP");
+  if (file.size > 15 * 1024 * 1024) throw new Error("ไฟล์รูปใหญ่เกินไป กรุณาเลือกรูปอื่น");
+  const img = await loadImageFile(file);
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) throw new Error("อ่านไฟล์รูปไม่สำเร็จ");
+  const side = Math.min(iw, ih);
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.drawImage(img, (iw - side) / 2, (ih - side) / 2, side, side, 0, 0, 256, 256);
+  for (const quality of [0.85, 0.72, 0.6, 0.45]) {
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    const b64 = dataUrl.split(",")[1] || "";
+    const bytes = Math.floor((b64.length * 3) / 4);
+    if (bytes <= 100 * 1024) return dataUrl;
+  }
+  throw new Error("รูปมีขนาดเกิน 100KB กรุณาเลือกรูปอื่น");
+}
+
+async function handleAvatarFile(file) {
+  setAvatarMsg("กำลังเตรียมรูป...", true);
+  try {
+    const dataUrl = await processAvatarFile(file);
+    pendingAvatar = dataUrl;
+    renderAvatarEl($("#avatarPreview"), user.name, dataUrl);
+    $("#avatarPreviewBox").classList.remove("hidden");
+    $("#avatarActions").classList.add("hidden");
+    $("#avatarSourceMenu").classList.add("hidden");
+    setAvatarMsg("ตรวจสอบตัวอย่างรูปแล้วกดบันทึก", true);
+  } catch (err) {
+    pendingAvatar = null;
+    setAvatarMsg(err.message, false);
+  }
+}
+
+async function saveAvatar() {
+  if (!pendingAvatar) return;
+  const btn = $("#saveAvatarBtn");
+  btn.disabled = true;
+  try {
+    const data = await api("/me/avatar", { method: "PUT", body: { avatar: pendingAvatar } });
+    user = { ...user, ...data.user };
+    resetAvatarUI();
+    refreshAvatarUI();
+    setAvatarMsg("บันทึกรูปโปรไฟล์แล้ว", true);
+  } catch (err) {
+    setAvatarMsg(err.message, false);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteAvatar() {
+  if (!user || !user.avatar) return;
+  const btn = $("#removeAvatarBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/me/avatar", { method: "DELETE" });
+    user = { ...user, ...data.user };
+    resetAvatarUI();
+    refreshAvatarUI();
+    setAvatarMsg("ลบรูปโปรไฟล์แล้ว", true);
+  } catch (err) {
+    setAvatarMsg(err.message, false);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function toUtcDate(utc) {
   return new Date(String(utc || "").replace(" ", "T") + "Z");
 }
@@ -826,7 +969,10 @@ function showPage(key) {
   if (key === "orders") loadOrders().catch(() => {});
   if (key === "allParcels") renderAllParcels().catch(() => {});
   if (key === "accessLogs") loadAccessLogs().catch(() => {});
-  if (key === "account") renderAddresses().catch(() => {});
+  if (key === "account") {
+    renderProfile();
+    renderAddresses().catch(() => {});
+  }
   if (key === "chat") {
     openChat().catch(() => {});
     chatTimer = setInterval(() => {
@@ -856,6 +1002,8 @@ function startApp(newToken, newUser) {
   $("#authScreen").classList.add("hidden");
   $("#appScreen").classList.remove("hidden");
   $("#userBadge").textContent = user.name;
+  refreshAvatarUI();
+  resetAvatarUI();
   $("#accName").textContent = user.name;
   $("#accPhone").textContent = "เบอร์โทร: " + user.phone;
   $("#accRole").textContent = "บทบาท: " + (ROLE_NAMES[user.role] || user.role);
@@ -891,6 +1039,8 @@ function backToLogin() {
   $("#soundBtn").classList.add("hidden");
   $("#topNotif").classList.add("hidden");
   $("#toasts").innerHTML = "";
+  resetAvatarUI();
+  setAvatarMsg("", true);
   firstPoll = true;
   lastNotifIds.clear();
 }
@@ -1214,6 +1364,7 @@ function renderUsers(users, selector) {
     const row = document.createElement("div");
     row.className = "row";
     row.innerHTML =
+      '<span class="avatar avatar-sm">' + avatarHtml(u.name, u.avatar) + "</span>" +
       '<span class="name">' + escapeHtml(u.name) + "</span>" +
       '<span class="phone">' + escapeHtml(u.phone) + "</span>" +
       "<select>" +
@@ -1639,6 +1790,7 @@ async function renderThreads() {
     const row = document.createElement("div");
     row.className = "row thread-row";
     row.innerHTML =
+      '<span class="avatar avatar-sm thread-avatar">' + avatarHtml(t.name, t.avatar) + "</span>" +
       "<span><b>" + escapeHtml(t.name) + "</b> (" + escapeHtml(t.phone) + ")<br>" +
       "<small>" + escapeHtml((t.text || "").slice(0, 40)) + " · " + escapeHtml(thaiTime(t.created_at)) + "</small></span>" +
       (t.unread ? '<span class="notif-count">' + t.unread + "</span>" : "");
@@ -1669,7 +1821,19 @@ async function renderThread() {
     box.innerHTML = '<p class="empty">ยังไม่มีข้อความ เริ่มพิมพ์ได้เลย</p>';
     return;
   }
-  for (const m of msgs) box.append(bubble(m));
+  for (const m of msgs) box.append(messageRow(m));
+}
+
+function messageRow(m) {
+  const mine = m.sender_id === user.id;
+  const row = document.createElement("div");
+  row.className = "msg-row " + (mine ? "mine" : "their");
+  const av = document.createElement("span");
+  av.className = "avatar avatar-sm msg-avatar";
+  if (mine) renderAvatarEl(av, user.name, user.avatar);
+  else renderAvatarEl(av, m.sender_name || "แอดมิน", m.sender_avatar);
+  row.append(av, bubble(m));
+  return row;
 }
 
 function bubble(m) {
@@ -1696,6 +1860,35 @@ $("#chatForm").addEventListener("submit", async (e) => {
 });
 
 $("#chatBackBtn").addEventListener("click", () => renderThreads().catch(() => {}));
+
+$("#changeAvatarBtn").addEventListener("click", () => {
+  const menu = $("#avatarSourceMenu");
+  menu.classList.toggle("hidden");
+  $("#avatarActions").classList.toggle("hidden", !menu.classList.contains("hidden"));
+  setAvatarMsg("", true);
+});
+$("#pickAvatarBtn").addEventListener("click", () => $("#avatarInput").click());
+$("#cameraAvatarBtn").addEventListener("click", () => $("#avatarCameraInput").click());
+$("#avatarSourceCancelBtn").addEventListener("click", () => {
+  $("#avatarSourceMenu").classList.add("hidden");
+  $("#avatarActions").classList.remove("hidden");
+});
+$("#avatarInput").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (file) handleAvatarFile(file);
+});
+$("#avatarCameraInput").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (file) handleAvatarFile(file);
+});
+$("#saveAvatarBtn").addEventListener("click", saveAvatar);
+$("#cancelAvatarBtn").addEventListener("click", () => {
+  resetAvatarUI();
+  setAvatarMsg("", true);
+});
+$("#removeAvatarBtn").addEventListener("click", deleteAvatar);
 
 $("#soundBtn").addEventListener("click", async () => {
   if (soundOn) {

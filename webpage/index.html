@@ -135,6 +135,7 @@
         <button type="button" id="soundBtn" class="sound-btn hidden">เปิดเสียงแจ้งเตือน</button>
         <button type="button" id="stopSoundBtn" class="sound-btn stop-btn hidden">หยุดเสียง</button>
         <span id="topNotif" class="notif-count top-notif hidden"></span>
+        <span id="userAvatar" class="avatar avatar-sm user-avatar"></span>
         <span id="userBadge" class="badge"></span>
       </div>
     </header>
@@ -411,6 +412,31 @@
       <section id="pageAccount" class="page hidden">
         <h2>บัญชี</h2>
         <div class="card account-card">
+          <div class="profile-top">
+            <div id="profileAvatar" class="avatar avatar-xl"></div>
+            <div class="profile-controls">
+              <div id="avatarActions" class="profile-actions">
+                <button type="button" id="changeAvatarBtn" class="btn small">เปลี่ยนรูป</button>
+                <button type="button" id="removeAvatarBtn" class="btn small danger-soft hidden">ลบรูป</button>
+              </div>
+              <div id="avatarSourceMenu" class="profile-actions hidden">
+                <button type="button" id="pickAvatarBtn" class="btn small">เลือกจากคลังรูป</button>
+                <button type="button" id="cameraAvatarBtn" class="btn small">ถ่ายจากกล้อง</button>
+                <button type="button" id="avatarSourceCancelBtn" class="btn small">ยกเลิก</button>
+              </div>
+            </div>
+          </div>
+          <div id="avatarPreviewBox" class="avatar-preview hidden">
+            <p class="note">ตัวอย่างรูปใหม่ (ครอปเป็นวงกลม 256×256)</p>
+            <div id="avatarPreview" class="avatar avatar-xl"></div>
+            <div class="profile-actions">
+              <button type="button" id="saveAvatarBtn" class="btn small">บันทึก</button>
+              <button type="button" id="cancelAvatarBtn" class="btn small">ยกเลิก</button>
+            </div>
+          </div>
+          <input type="file" id="avatarInput" accept="image/jpeg,image/png,image/webp" class="hidden">
+          <input type="file" id="avatarCameraInput" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden">
+          <p id="avatarMsg" class="msg"></p>
           <p id="accName" class="acc-name"></p>
           <p id="accPhone" class="acc-phone"></p>
           <p id="accRole" class="acc-role"></p>
@@ -458,7 +484,7 @@
       <div class="privacy-body">
         <p>Dem Transport เก็บข้อมูลเพื่อให้บริการขนส่งพัสดุเท่านั้น</p>
         <h3>1. ข้อมูลที่เก็บ</h3>
-        <p>บัญชี: ชื่อ เบอร์โทร รหัสผ่าน (เก็บแบบเข้ารหัส อ่านกลับไม่ได้) · คำสั่งส่ง: ชื่อสินค้า น้ำหนัก ที่อยู่ผู้รับ เบอร์ผู้รับ หมุดแผนที่ (ถ้าใส่) · ที่อยู่ที่บันทึกไว้ และข้อความแชทกับแอดมิน · ประวัติการเข้าใช้: ชื่อ เบอร์โทร บทบาท เหตุการณ์ (สมัคร เข้าสู่ระบบสำเร็จ/ไม่สำเร็จ ออกจากระบบ) วันเวลา และประเภทอุปกรณ์ (มือถือ/คอมพิวเตอร์) โดยไม่เก็บรหัสผ่านหรือโทเค็น</p>
+        <p>บัญชี: ชื่อ เบอร์โทร รหัสผ่าน (เก็บแบบเข้ารหัส อ่านกลับไม่ได้) รูปโปรไฟล์ (ถ้าเลือกใส่) · คำสั่งส่ง: ชื่อสินค้า น้ำหนัก ที่อยู่ผู้รับ เบอร์ผู้รับ หมุดแผนที่ (ถ้าใส่) · ที่อยู่ที่บันทึกไว้ และข้อความแชทกับแอดมิน · ประวัติการเข้าใช้: ชื่อ เบอร์โทร บทบาท เหตุการณ์ (สมัคร เข้าสู่ระบบสำเร็จ/ไม่สำเร็จ ออกจากระบบ) วันเวลา และประเภทอุปกรณ์ (มือถือ/คอมพิวเตอร์) โดยไม่เก็บรหัสผ่านหรือโทเค็น</p>
         <h3>2. เก็บเพื่อทำอะไร</h3>
         <p>จัดส่งพัสดุถึงผู้รับ แจ้งสถานะ และติดต่อประสานงานการส่ง</p>
         <h3>3. ใครเห็นข้อมูล</h3>
@@ -469,7 +495,9 @@
         <p>ขอแก้ไขหรือลบข้อมูลได้ตลอด โดยแจ้งแอดมินผ่านแชทในแอป</p>
         <h3>6. ประวัติการเข้าใช้</h3>
         <p>เก็บประวัติการเข้าใช้ไว้ 90 วันเพื่อความปลอดภัยและตรวจสอบการใช้งาน แล้วลบอัตโนมัติ · แอดมินเท่านั้นที่ดูได้ · ไม่เก็บรหัสผ่านหรือโทเค็น</p>
-        <h3>7. การเปลี่ยนแปลงนโยบาย</h3>
+        <h3>7. รูปโปรไฟล์</h3>
+        <p>รูปโปรไฟล์เป็นรูปที่คุณเลือกจากเครื่องหรือถ่ายเอง ระบบย่อและครอปเป็นวงกลมขนาด 256×256 พิกเซล ไฟล์ไม่เกิน 100KB รองรับ JPG PNG และ WebP เก็บไว้ในฐานข้อมูลเดียวกับบัญชี ใช้แสดงในแถบหัวแอป ข้อความแชท และรายชื่อผู้ใช้สำหรับแอดมินเท่านั้น · คุณเปลี่ยนหรือลบรูปของตัวเองได้ตลอดเวลาในหน้าบัญชี</p>
+        <h3>8. การเปลี่ยนแปลงนโยบาย</h3>
         <p>ถ้ามีการแก้นโยบาย จะแจ้งในแอปก่อนมีผล</p>
       </div>
       <button type="button" id="privacyClose" class="btn">ปิด</button>
