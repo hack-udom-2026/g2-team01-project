@@ -82,7 +82,16 @@ let firstPoll = true;
 const lastNotifIds = new Set();
 
 let audioCtx = null;
+let masterGain = null;
 let soundOn = false;
+let soundVolume = 0.85;
+let sirenTimer = null;
+let alarmActive = false;
+let sirenOscillators = [];
+
+const SIREN_TONES = [660, 990, 660, 990];
+const SIREN_STEP = 0.32;
+const MAX_GAIN = 0.8;
 
 function ensureAudio() {
   try {
@@ -91,13 +100,40 @@ function ensureAudio() {
   return audioCtx;
 }
 
+function getMaster() {
+  const ctx = ensureAudio();
+  if (!ctx) return null;
+  if (!masterGain) {
+    masterGain = ctx.createGain();
+    masterGain.gain.value = soundVolume * MAX_GAIN;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.1;
+    masterGain.connect(limiter);
+    limiter.connect(ctx.destination);
+  }
+  return masterGain;
+}
+
+function setVolume(value) {
+  soundVolume = Math.min(1, Math.max(0, value));
+  if (masterGain) masterGain.gain.value = soundVolume * MAX_GAIN;
+  const slider = $("#volumeSlider");
+  if (slider) slider.value = String(Math.round(soundVolume * 100));
+  const label = $("#volumeValue");
+  if (label) label.textContent = Math.round(soundVolume * 100) + "%";
+}
+
 function updateSoundBtn() {
   const btn = $("#soundBtn");
   btn.classList.toggle("on", soundOn);
   btn.textContent = soundOn ? "เสียงเปิดอยู่" : "เปิดเสียงแจ้งเตือน";
 }
 
-async function unlockSound(testBeep) {
+async function unlockSound(testSiren) {
   ensureAudio();
   if (!audioCtx) return;
   try {
@@ -105,28 +141,70 @@ async function unlockSound(testBeep) {
   } catch {}
   soundOn = audioCtx.state === "running";
   updateSoundBtn();
-  if (testBeep && soundOn) beep();
+  if (testSiren && soundOn) playSirenCycle();
 }
 
-function beep() {
+function vibrateForAlarm() {
+  if (!/Android/i.test(navigator.userAgent)) return;
   try {
-    const ctx = ensureAudio();
-    if (!ctx || ctx.state !== "running") return;
-    for (let i = 0; i < 2; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const t = ctx.currentTime + i * 0.35;
-      osc.type = "sine";
-      osc.frequency.value = i ? 1175 : 880;
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.3, t + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.32);
-    }
+    if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
   } catch {}
+}
+
+function playSirenCycle() {
+  const ctx = ensureAudio();
+  const master = getMaster();
+  if (!ctx || !master || ctx.state !== "running") return;
+  const start = ctx.currentTime + 0.02;
+  for (let i = 0; i < SIREN_TONES.length; i++) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const t = start + i * SIREN_STEP;
+    osc.type = "square";
+    osc.frequency.setValueAtTime(SIREN_TONES[i], t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(1, t + 0.03);
+    gain.gain.setValueAtTime(1, t + SIREN_STEP - 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + SIREN_STEP - 0.01);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t);
+    osc.stop(t + SIREN_STEP);
+    sirenOscillators.push(osc);
+    osc.onended = () => {
+      sirenOscillators = sirenOscillators.filter((o) => o !== osc);
+      try { gain.disconnect(); } catch {}
+    };
+  }
+}
+
+function startAlarm() {
+  if (!soundOn || alarmActive) return;
+  const ctx = ensureAudio();
+  if (!ctx || ctx.state !== "running") return;
+  alarmActive = true;
+  $("#stopSoundBtn").classList.remove("hidden");
+  playSirenCycle();
+  vibrateForAlarm();
+  clearInterval(sirenTimer);
+  sirenTimer = setInterval(() => {
+    if (!alarmActive) return;
+    if (audioCtx && audioCtx.state === "running") playSirenCycle();
+    vibrateForAlarm();
+  }, 3000);
+}
+
+function stopAlarm() {
+  alarmActive = false;
+  clearInterval(sirenTimer);
+  sirenTimer = null;
+  const btn = $("#stopSoundBtn");
+  if (btn) btn.classList.add("hidden");
+  for (const osc of sirenOscillators.slice()) {
+    try { osc.stop(); } catch {}
+  }
+  sirenOscillators = [];
+  try { if (navigator.vibrate) navigator.vibrate(0); } catch {}
 }
 
 function toast(text) {
@@ -150,7 +228,7 @@ async function pollAdmin() {
   $("#topNotif").textContent = count ? String(count) : "";
   $("#topNotif").classList.toggle("hidden", !count);
   if (!firstPoll && fresh.length) {
-    beep();
+    startAlarm();
     for (const n of fresh) toast(n.message);
   }
   firstPoll = false;
@@ -303,6 +381,7 @@ function startApp(newToken, newUser) {
   token = newToken;
   user = newUser;
   saveToken(token);
+  stopAlarm();
   clearInterval(notifTimer);
   notifTimer = null;
   clearInterval(chatTimer);
@@ -332,6 +411,7 @@ function startApp(newToken, newUser) {
 function backToLogin() {
   token = "";
   user = null;
+  stopAlarm();
   clearInterval(notifTimer);
   notifTimer = null;
   clearInterval(chatTimer);
@@ -558,6 +638,7 @@ $("#pendingOrders").addEventListener("click", async (e) => {
   const acceptBtn = e.target.closest(".accept-btn");
   const rejectBtn = e.target.closest(".reject-btn");
   if (!acceptBtn && !rejectBtn) return;
+  stopAlarm();
   try {
     if (acceptBtn) {
       await api("/parcels/" + acceptBtn.dataset.id + "/accept", { method: "PUT" });
@@ -933,7 +1014,31 @@ $("#chatForm").addEventListener("submit", async (e) => {
 
 $("#chatBackBtn").addEventListener("click", () => renderThreads().catch(() => {}));
 
-$("#soundBtn").addEventListener("click", () => unlockSound(true));
+$("#soundBtn").addEventListener("click", async () => {
+  if (soundOn) {
+    soundOn = false;
+    updateSoundBtn();
+    stopAlarm();
+    return;
+  }
+  await unlockSound(true);
+});
+$("#stopSoundBtn").addEventListener("click", () => stopAlarm());
+$("#testSoundBtn").addEventListener("click", async () => {
+  ensureAudio();
+  if (!audioCtx) return;
+  try {
+    await audioCtx.resume();
+  } catch {}
+  soundOn = audioCtx.state === "running";
+  updateSoundBtn();
+  if (soundOn) {
+    playSirenCycle();
+    vibrateForAlarm();
+  }
+});
+$("#volumeSlider").addEventListener("input", (e) => setVolume(Number(e.target.value) / 100));
+setVolume(soundVolume);
 $("#topNotif").addEventListener("click", () => showPage("orders"));
 document.addEventListener("pointerdown", () => {
   ensureAudio();

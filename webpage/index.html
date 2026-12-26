@@ -4,11 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Dem Transport</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <meta name="theme-color" content="#2563eb">
+  <meta name="theme-color" content="#3730A3">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Dem Transport">
@@ -27,23 +30,71 @@
       </div>
 
       <form id="loginForm" class="panel">
-        <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทร" autocomplete="tel" required>
-        <input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required>
+        <label class="field">
+          <span class="field-label">เบอร์โทร</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2z"/></svg>
+            <input name="phone" type="tel" inputmode="numeric" placeholder="เช่น 0812345678" autocomplete="tel" required>
+          </span>
+        </label>
+        <label class="field">
+          <span class="field-label">รหัสผ่าน</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <input name="password" type="password" placeholder="กรอกรหัสผ่าน" autocomplete="current-password" required>
+          </span>
+        </label>
         <button type="submit" class="btn">เข้าสู่ระบบ</button>
       </form>
 
       <form id="registerForm" class="panel hidden">
-        <input name="name" placeholder="ชื่อ-นามสกุล" autocomplete="name" required>
-        <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทร" autocomplete="tel" required>
-        <input name="password" type="password" placeholder="รหัสผ่าน (อย่างน้อย 6 ตัว)" autocomplete="new-password" required>
+        <label class="field">
+          <span class="field-label">ชื่อ-นามสกุล</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+            <input name="name" placeholder="กรอกชื่อและนามสกุล" autocomplete="name" required>
+          </span>
+        </label>
+        <label class="field">
+          <span class="field-label">เบอร์โทร</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2z"/></svg>
+            <input name="phone" type="tel" inputmode="numeric" placeholder="เช่น 0812345678" autocomplete="tel" required>
+          </span>
+        </label>
+        <label class="field">
+          <span class="field-label">รหัสผ่าน</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <input name="password" type="password" placeholder="อย่างน้อย 6 ตัว" autocomplete="new-password" required>
+          </span>
+        </label>
         <p class="note">สมัครแล้วจะได้บัญชี "ลูกค้า" แอดมินจะเปลี่ยนบทบาทให้เอง</p>
         <button type="submit" class="btn">สมัครบัญชี</button>
       </form>
 
       <form id="forgotForm" class="panel hidden">
-        <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทรที่สมัครไว้" required>
-        <input name="name" placeholder="ชื่อที่สมัครไว้ (ใช้ยืนยันตัวตน)" required>
-        <input name="newPassword" type="password" placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)" required>
+        <label class="field">
+          <span class="field-label">เบอร์โทรที่สมัครไว้</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2z"/></svg>
+            <input name="phone" type="tel" inputmode="numeric" placeholder="เช่น 0812345678" required>
+          </span>
+        </label>
+        <label class="field">
+          <span class="field-label">ชื่อที่สมัครไว้</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+            <input name="name" placeholder="ชื่อ-นามสกุล (ใช้ยืนยันตัวตน)" required>
+          </span>
+        </label>
+        <label class="field">
+          <span class="field-label">รหัสผ่านใหม่</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <input name="newPassword" type="password" placeholder="อย่างน้อย 6 ตัว" required>
+          </span>
+        </label>
         <p class="note">ใส่เบอร์และชื่อที่สมัครไว้ให้ตรงกัน แล้วตั้งรหัสผ่านใหม่ได้เลย</p>
         <button type="submit" class="btn">ตั้งรหัสผ่านใหม่</button>
       </form>
@@ -54,7 +105,13 @@
     <div class="auth-box track-box">
       <h2>ตรวจสอบสินค้า</h2>
       <form id="publicTrackForm" class="panel">
-        <input name="code" placeholder="เลขพัสดุ เช่น DEM123456" required>
+        <label class="field">
+          <span class="field-label">เลขพัสดุ</span>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input name="code" placeholder="เช่น DEM123456" required>
+          </span>
+        </label>
         <button type="submit" class="btn">ตรวจสอบ</button>
       </form>
       <p id="publicTrackMsg" class="msg"></p>
@@ -75,6 +132,7 @@
       <span class="app-logo">Dem Transport</span>
       <div class="top-actions">
         <button type="button" id="soundBtn" class="sound-btn hidden">เปิดเสียงแจ้งเตือน</button>
+        <button type="button" id="stopSoundBtn" class="sound-btn stop-btn hidden">หยุดเสียง</button>
         <span id="topNotif" class="notif-count top-notif hidden"></span>
         <span id="userBadge" class="badge"></span>
       </div>
@@ -88,7 +146,13 @@
         </div>
 
         <form id="homeSearchForm" class="search-bar">
-          <input name="code" placeholder="ค้นหาเลขพัสดุ เช่น DEM123456" required>
+          <label class="field">
+            <span class="field-label">ค้นหาเลขพัสดุ</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              <input name="code" placeholder="เช่น DEM123456" required>
+            </span>
+          </label>
           <button type="submit" class="search-btn">ค้นหา</button>
         </form>
 
@@ -105,8 +169,20 @@
 
         <div id="calcBox" class="calc-box hidden">
           <div class="two">
-            <input id="calcWeight" type="number" step="0.1" min="0.1" placeholder="น้ำหนัก (กก.)">
-            <input id="calcPrice" type="number" step="1" min="0" placeholder="ราคาสินค้า (บาท)">
+            <label class="field">
+              <span class="field-label">น้ำหนัก (กก.)</span>
+              <span class="input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24"><path d="M12 3v3"/><circle cx="12" cy="8" r="2"/><path d="M5 21h14l2-10H3z"/></svg>
+                <input id="calcWeight" type="number" step="0.1" min="0.1" placeholder="เช่น 1.5">
+              </span>
+            </label>
+            <label class="field">
+              <span class="field-label">ราคาสินค้า (บาท)</span>
+              <span class="input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg>
+                <input id="calcPrice" type="number" step="1" min="0" placeholder="เช่น 500">
+              </span>
+            </label>
           </div>
           <p id="calcResult" class="quote-total"></p>
         </div>
@@ -123,7 +199,13 @@
           <h2>ค่าส่งต่อกิโลกรัม</h2>
           <div class="card rate-box">
             <div class="two">
-              <input id="rateInput" type="number" min="1" step="1" placeholder="บาท / กก.">
+              <label class="field">
+                <span class="field-label">ค่าส่งต่อกิโลกรัม (บาท)</span>
+                <span class="input-wrap">
+                  <svg class="field-icon" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg>
+                  <input id="rateInput" type="number" min="1" step="1" placeholder="บาท / กก.">
+                </span>
+              </label>
               <button type="button" id="saveRateBtn" class="search-btn">บันทึก</button>
             </div>
             <p class="note">เศษของกิโลกรัมปัดขึ้น</p>
@@ -140,7 +222,13 @@
       <section id="pageTrack" class="page hidden">
         <h2>ติดตามพัสดุ</h2>
         <form id="trackForm" class="search-bar">
-          <input name="code" placeholder="เลขพัสดุ เช่น DEM123456" required>
+          <label class="field">
+            <span class="field-label">เลขพัสดุ</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              <input name="code" placeholder="เช่น DEM123456" required>
+            </span>
+          </label>
           <button type="submit" class="search-btn">ตรวจสอบ</button>
         </form>
         <p id="trackMsg" class="msg"></p>
@@ -159,21 +247,75 @@
       <section id="pageSend" class="page hidden">
         <h2>สั่งซื้อ</h2>
         <form id="parcelForm" class="card">
-          <select id="addrSelect"><option value="">เลือกที่อยู่ที่บันทึกไว้</option></select>
+          <label class="field">
+            <span class="field-label">ที่อยู่ที่บันทึกไว้</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+              <select id="addrSelect"><option value="">เลือกที่อยู่ที่บันทึกไว้</option></select>
+            </span>
+          </label>
           <div class="item-box">
             <p class="item-box-title">สินค้าและน้ำหนัก</p>
-            <input name="itemName" placeholder="ชื่อสินค้า" required>
+            <label class="field">
+              <span class="field-label">ชื่อสินค้า</span>
+              <span class="input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>
+                <input name="itemName" placeholder="เช่น กล่องเอกสาร" required>
+              </span>
+            </label>
             <div class="two">
-              <input name="weight" type="number" step="0.1" min="0.1" placeholder="น้ำหนัก (กก.)" required>
-              <input name="price" type="number" step="1" min="0" placeholder="ราคาสินค้า (บาท)" required>
+              <label class="field">
+                <span class="field-label">น้ำหนัก (กก.)</span>
+                <span class="input-wrap">
+                  <svg class="field-icon" viewBox="0 0 24 24"><path d="M12 3v3"/><circle cx="12" cy="8" r="2"/><path d="M5 21h14l2-10H3z"/></svg>
+                  <input name="weight" type="number" step="0.1" min="0.1" placeholder="เช่น 1.5" required>
+                </span>
+              </label>
+              <label class="field">
+                <span class="field-label">ราคาสินค้า (บาท)</span>
+                <span class="input-wrap">
+                  <svg class="field-icon" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg>
+                  <input name="price" type="number" step="1" min="0" placeholder="เช่น 500" required>
+                </span>
+              </label>
             </div>
             <p id="quoteTotal" class="quote-total"></p>
           </div>
-          <input name="recipientName" placeholder="ชื่อผู้รับ" required>
-          <input name="recipientPhone" type="tel" inputmode="numeric" placeholder="เบอร์โทรผู้รับ" required>
-          <input name="houseNumber" placeholder="บ้านเลขที่ผู้รับ" required>
-          <textarea name="address" rows="3" placeholder="ที่อยู่ (ถนน ตำบล อำเภอ จังหวัด)" required></textarea>
-          <input name="mapLink" placeholder="หมุดแผนที่ (ลิงก์ Google Maps)">
+          <label class="field">
+            <span class="field-label">ชื่อผู้รับ</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+              <input name="recipientName" placeholder="ชื่อ-นามสกุลผู้รับ" required>
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">เบอร์โทรผู้รับ</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2z"/></svg>
+              <input name="recipientPhone" type="tel" inputmode="numeric" placeholder="เช่น 0812345678" required>
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">บ้านเลขที่ผู้รับ</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+              <input name="houseNumber" placeholder="เช่น 123/45" required>
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">ที่อยู่ผู้รับ</span>
+            <span class="input-wrap">
+              <svg class="field-icon top" viewBox="0 0 24 24"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>
+              <textarea name="address" rows="3" placeholder="ถนน ตำบล อำเภอ จังหวัด" required></textarea>
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">หมุดแผนที่ (ไม่บังคับ)</span>
+            <span class="input-wrap">
+              <svg class="field-icon" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+              <input name="mapLink" placeholder="ลิงก์ Google Maps">
+            </span>
+          </label>
           <label class="check"><input type="checkbox" name="saveAddr"> บันทึกที่อยู่นี้ไว้ใช้ครั้งหน้า</label>
           <button type="submit" class="btn order-btn">สั่งเลย</button>
         </form>
@@ -193,6 +335,14 @@
       <section id="pageOrders" class="page hidden">
         <h2>คำสั่งใหม่ <span id="notifCount" class="notif-count"></span></h2>
         <button type="button" id="readNotifBtn" class="btn small">เคลียร์แจ้งเตือน</button>
+        <div class="sound-panel">
+          <button type="button" id="testSoundBtn" class="btn small">ทดสอบเสียง</button>
+          <label class="volume-row">
+            <span>ความดัง</span>
+            <input type="range" id="volumeSlider" min="0" max="100" value="85">
+            <span id="volumeValue">85%</span>
+          </label>
+        </div>
 
         <h3 class="sub-h">รอรับออเดอร์</h3>
         <div id="pendingOrders" class="list"></div>
@@ -214,8 +364,20 @@
         </div>
         <form id="logFilterForm" class="card log-filter">
           <div class="two">
-            <input id="logSearch" placeholder="ค้นหาชื่อ/เบอร์">
-            <input id="logDate" type="date">
+            <label class="field">
+              <span class="field-label">ค้นหา</span>
+              <span class="input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+                <input id="logSearch" placeholder="ชื่อหรือเบอร์">
+              </span>
+            </label>
+            <label class="field">
+              <span class="field-label">วันที่</span>
+              <span class="input-wrap">
+                <svg class="field-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+                <input id="logDate" type="date">
+              </span>
+            </label>
           </div>
           <div class="two">
             <button type="submit" class="search-btn">ค้นหา</button>
@@ -232,8 +394,13 @@
         <div id="chatThreads" class="card-list"></div>
         <div id="chatBox" class="chat-box hidden"></div>
         <form id="chatForm" class="chat-form hidden">
-          <input name="text" placeholder="พิมพ์ข้อความ..." autocomplete="off" required>
-          <button type="submit" class="search-btn">ส่ง</button>
+          <span class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>
+            <input name="text" placeholder="พิมพ์ข้อความ..." autocomplete="off" aria-label="ข้อความ" required>
+          </span>
+          <button type="submit" class="send-btn" aria-label="ส่งข้อความ">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+          </button>
         </form>
       </section>
 
