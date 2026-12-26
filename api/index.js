@@ -8,6 +8,9 @@ app.use(express.json());
 
 const ROLES = ["customer", "courier", "admin"];
 const STATUSES = ["รับพัสดุ", "รอแอดมินรับ", "รับออเดอร์แล้ว", "กำลังขนส่ง", "กำลังนำจ่าย", "ส่งสำเร็จ"];
+const IMPORT_STATUSES = new Set([...STATUSES, "ปฏิเสธ"]);
+const IMPORT_PARCEL_FIELDS = new Set(["id", "code", "customer_id", "courier_id", "item_name", "weight", "price", "shipping", "total", "map_link", "recipient_name", "recipient_phone", "recipient_house", "recipient_address", "status", "created_at", "reject_reason"]);
+const IMPORT_SETTING_FIELDS = new Set(["key", "value"]);
 
 function hex(buf) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -376,7 +379,7 @@ app.get("/api/parcels", requireAuth(), async (req, res) => {
   }
   const { results } = await env.DB.prepare(
     `SELECT p.*, u.name AS customer_name, c.name AS courier_name
-       FROM parcels p JOIN users u ON u.id = p.customer_id
+       FROM parcels p LEFT JOIN users u ON u.id = p.customer_id
        LEFT JOIN users c ON c.id = p.courier_id${where} ORDER BY p.id DESC`
   ).bind(...bind).all();
   res.json(results);
@@ -410,7 +413,7 @@ app.put("/api/parcels/:id/status", requireAuth(["courier", "admin"]), async (req
 app.get("/api/parcels/received", requireAuth(["customer"]), async (req, res) => {
   const { results } = await env.DB.prepare(
     `SELECT p.*, u.name AS customer_name, c.name AS courier_name
-       FROM parcels p JOIN users u ON u.id = p.customer_id
+       FROM parcels p LEFT JOIN users u ON u.id = p.customer_id
        LEFT JOIN users c ON c.id = p.courier_id
       WHERE p.recipient_phone = ? ORDER BY p.id DESC`
   ).bind(req.user.phone).all();
@@ -516,6 +519,149 @@ app.get("/api/messages/threads", requireAuth(["admin"]), async (req, res) => {
   ).all();
   const counts = Object.fromEntries(unread.map((r) => [r.sender_id, r.n]));
   res.json(results.map((r) => ({ ...r, unread: counts[r.sender_id] || 0 })));
+});
+
+function parseImportPayload(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "ส่งข้อมูลเป็น JSON object" };
+  const extraTop = Object.keys(body).filter((k) => !["parcels", "settings", "confirm"].includes(k));
+  if (extraTop.length) return { error: "นำเข้าได้เฉพาะ parcels และ settings เท่านั้น" };
+  const rawParcels = body.parcels ?? [];
+  const rawSettings = body.settings ?? [];
+  if (!Array.isArray(rawParcels) || !Array.isArray(rawSettings)) return { error: "parcels และ settings ต้องเป็น array" };
+  if (!rawParcels.length && !rawSettings.length) return { error: "ไม่มีข้อมูลที่จะนำเข้า" };
+  const parcels = [];
+  for (let i = 0; i < rawParcels.length; i++) {
+    const item = rawParcels[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { error: `parcels[${i}] ไม่ถูกต้อง` };
+    if ("password" in item || "role" in item) return { error: `parcels[${i}] ห้ามมี password หรือ role` };
+    const badFields = Object.keys(item).filter((k) => !IMPORT_PARCEL_FIELDS.has(k));
+    if (badFields.length) return { error: `parcels[${i}] มีฟิลด์ที่ไม่อนุญาต: ${badFields.join(", ")}` };
+    const code = String(item.code ?? "").trim();
+    const customerId = Number(item.customer_id);
+    const courierId = item.courier_id == null || item.courier_id === "" ? null : Number(item.courier_id);
+    const itemName = String(item.item_name ?? "").trim();
+    const weight = Number(item.weight ?? 0);
+    const price = Number(item.price ?? 0);
+    const shipping = Number(item.shipping ?? 0);
+    const total = Number(item.total ?? 0);
+    const recipientName = String(item.recipient_name ?? "").trim();
+    const recipientPhone = String(item.recipient_phone ?? "").trim();
+    const recipientHouse = String(item.recipient_house ?? "").trim();
+    const recipientAddress = String(item.recipient_address ?? "").trim();
+    const status = String(item.status ?? "รับพัสดุ").trim();
+    if (!code) return { error: `parcels[${i}] ต้องมี code` };
+    if (!Number.isInteger(customerId) || customerId <= 0) return { error: `parcels[${i}] customer_id ไม่ถูกต้อง` };
+    if (courierId !== null && (!Number.isInteger(courierId) || courierId <= 0)) return { error: `parcels[${i}] courier_id ไม่ถูกต้อง` };
+    if (!recipientName || !recipientPhone || !recipientHouse || !recipientAddress) return { error: `parcels[${i}] ต้องมีข้อมูลผู้รับครบ` };
+    if (![weight, price, shipping, total].every((n) => Number.isFinite(n) && n >= 0)) return { error: `parcels[${i}] ตัวเลขไม่ถูกต้อง` };
+    if (!IMPORT_STATUSES.has(status)) return { error: `parcels[${i}] สถานะไม่ถูกต้อง` };
+    parcels.push({
+      code, customerId, courierId, itemName, weight, price, shipping, total,
+      mapLink: item.map_link == null || item.map_link === "" ? null : String(item.map_link).trim(),
+      recipientName, recipientPhone, recipientHouse, recipientAddress, status,
+      createdAt: item.created_at == null || item.created_at === "" ? null : String(item.created_at),
+      rejectReason: item.reject_reason == null || item.reject_reason === "" ? null : String(item.reject_reason),
+    });
+  }
+  const settings = [];
+  for (let i = 0; i < rawSettings.length; i++) {
+    const item = rawSettings[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { error: `settings[${i}] ไม่ถูกต้อง` };
+    if ("password" in item || "role" in item) return { error: `settings[${i}] ห้ามมี password หรือ role` };
+    const badFields = Object.keys(item).filter((k) => !IMPORT_SETTING_FIELDS.has(k));
+    if (badFields.length) return { error: `settings[${i}] มีฟิลด์ที่ไม่อนุญาต: ${badFields.join(", ")}` };
+    const key = String(item.key ?? "").trim();
+    const value = String(item.value ?? "").trim();
+    if (!key || !value) return { error: `settings[${i}] ต้องมี key และ value` };
+    settings.push({ key, value });
+  }
+  return { parcels, settings };
+}
+
+async function analyzeImport(parsed) {
+  const parcelCounts = new Map();
+  for (const p of parsed.parcels) parcelCounts.set(p.code, (parcelCounts.get(p.code) || 0) + 1);
+  let parcelExisting = 0;
+  let parcelDuplicate = 0;
+  for (const [code, count] of parcelCounts) {
+    if (count > 1) parcelDuplicate += count - 1;
+    const row = await env.DB.prepare("SELECT 1 AS x FROM parcels WHERE code = ?").bind(code).first();
+    if (row) parcelExisting++;
+  }
+  const settingCounts = new Map();
+  for (const s of parsed.settings) settingCounts.set(s.key, (settingCounts.get(s.key) || 0) + 1);
+  let settingExisting = 0;
+  let settingDuplicate = 0;
+  for (const [key, count] of settingCounts) {
+    if (count > 1) settingDuplicate += count - 1;
+    const row = await env.DB.prepare("SELECT 1 AS x FROM settings WHERE key = ?").bind(key).first();
+    if (row) settingExisting++;
+  }
+  const parcelsToAdd = parcelCounts.size - parcelExisting;
+  const settingsToAdd = settingCounts.size - settingExisting;
+  return {
+    parcels: { received: parsed.parcels.length, toAdd: parcelsToAdd, existing: parcelExisting, duplicateInPayload: parcelDuplicate },
+    settings: { received: parsed.settings.length, toAdd: settingsToAdd, existing: settingExisting, duplicateInPayload: settingDuplicate },
+    toAddTotal: parcelsToAdd + settingsToAdd,
+  };
+}
+
+async function runImport(parsed) {
+  const seenCodes = new Set();
+  let parcelsInserted = 0;
+  let parcelsSkipped = 0;
+  for (const p of parsed.parcels) {
+    if (seenCodes.has(p.code)) {
+      parcelsSkipped++;
+      continue;
+    }
+    seenCodes.add(p.code);
+    const r = await env.DB.prepare(
+      `INSERT OR IGNORE INTO parcels (code, customer_id, courier_id, item_name, weight, price, shipping, total, map_link, recipient_name, recipient_phone, recipient_house, recipient_address, status, created_at, reject_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?)`
+    ).bind(
+      p.code, p.customerId, p.courierId, p.itemName, p.weight, p.price, p.shipping, p.total, p.mapLink,
+      p.recipientName, p.recipientPhone, p.recipientHouse, p.recipientAddress, p.status, p.createdAt, p.rejectReason
+    ).run();
+    if (r.meta.changes > 0) parcelsInserted++;
+    else parcelsSkipped++;
+  }
+  const seenKeys = new Set();
+  let settingsInserted = 0;
+  let settingsSkipped = 0;
+  for (const s of parsed.settings) {
+    if (seenKeys.has(s.key)) {
+      settingsSkipped++;
+      continue;
+    }
+    seenKeys.add(s.key);
+    const r = await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)").bind(s.key, s.value).run();
+    if (r.meta.changes > 0) settingsInserted++;
+    else settingsSkipped++;
+  }
+  return {
+    imported: { parcels: parcelsInserted, settings: settingsInserted },
+    skipped: { parcels: parcelsSkipped, settings: settingsSkipped },
+    importedTotal: parcelsInserted + settingsInserted,
+  };
+}
+
+app.post("/api/import/preview", requireAuth(["admin"]), async (req, res) => {
+  const parsed = parseImportPayload(req.body);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const summary = await analyzeImport(parsed);
+  res.json({ ...summary, message: "ยังไม่มีการเพิ่มข้อมูล ตรวจจำนวนแล้วส่ง confirm: true ไปที่ POST /api/import" });
+});
+
+app.post("/api/import", requireAuth(["admin"]), async (req, res) => {
+  const parsed = parseImportPayload(req.body);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  if (req.body.confirm !== true) {
+    const summary = await analyzeImport(parsed);
+    return res.status(400).json({ error: "ต้องยืนยันก่อนนำเข้า", summary });
+  }
+  const result = await runImport(parsed);
+  res.status(201).json(result);
 });
 
 app.use(async (req, res) => {
