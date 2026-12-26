@@ -2,7 +2,7 @@ const $ = (s) => document.querySelector(s);
 
 const ROLE_NAMES = { customer: "ลูกค้า", courier: "คนส่งของ", admin: "แอดมิน" };
 const ROLES = ["customer", "courier", "admin"];
-const STATUS_CLASS = { "รับพัสดุ": "s1", "รอแอดมินรับ": "s1", "รับออเดอร์แล้ว": "s5", "กำลังขนส่ง": "s2", "กำลังนำจ่าย": "s3", "ส่งสำเร็จ": "s4" };
+const STATUS_CLASS = { "รับพัสดุ": "s1", "รอแอดมินรับ": "s1", "รับออเดอร์แล้ว": "s5", "กำลังขนส่ง": "s2", "กำลังนำจ่าย": "s3", "ส่งสำเร็จ": "s4", "ปฏิเสธ": "s7" };
 const NEXT_STATUS = {
   "รับพัสดุ": "กำลังขนส่ง",
   "รับออเดอร์แล้ว": "กำลังขนส่ง",
@@ -64,33 +64,87 @@ let token = loadToken();
 let user = null;
 let notifTimer = null;
 let chatTimer = null;
+let listTimer = null;
 let chatWith = 0;
 let myListTab = "send";
 let savedAddrs = [];
 let currentPage = "home";
-let lastNotifCount = 0;
+let firstPoll = true;
+const lastNotifIds = new Set();
+
+let audioCtx = null;
+let soundOn = false;
+
+function ensureAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  } catch {}
+  return audioCtx;
+}
+
+function updateSoundBtn() {
+  const btn = $("#soundBtn");
+  btn.classList.toggle("on", soundOn);
+  btn.textContent = soundOn ? "เสียงเปิดอยู่" : "เปิดเสียงแจ้งเตือน";
+}
+
+async function unlockSound(testBeep) {
+  ensureAudio();
+  if (!audioCtx) return;
+  try {
+    await audioCtx.resume();
+  } catch {}
+  soundOn = audioCtx.state === "running";
+  updateSoundBtn();
+  if (testBeep && soundOn) beep();
+}
 
 function beep() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 880;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    gain.gain.setValueAtTime(0.25, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.6);
+    const ctx = ensureAudio();
+    if (!ctx || ctx.state !== "running") return;
+    for (let i = 0; i < 2; i++) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime + i * 0.35;
+      osc.type = "sine";
+      osc.frequency.value = i ? 1175 : 880;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.3, t + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    }
   } catch {}
+}
+
+function toast(text) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = text;
+  el.addEventListener("click", () => {
+    el.remove();
+    showPage(text.startsWith("แชท") ? "chat" : "orders");
+  });
+  $("#toasts").append(el);
+  setTimeout(() => el.remove(), 6000);
 }
 
 async function pollAdmin() {
   const list = await api("/notifications");
-  if (list.length > lastNotifCount) beep();
-  lastNotifCount = list.length;
-  $("#notifCount").textContent = list.length ? String(list.length) : "";
+  const fresh = list.filter((n) => !lastNotifIds.has(n.id));
+  for (const n of fresh) lastNotifIds.add(n.id);
+  const count = list.length;
+  $("#notifCount").textContent = count ? String(count) : "";
+  $("#topNotif").textContent = count ? String(count) : "";
+  $("#topNotif").classList.toggle("hidden", !count);
+  if (!firstPoll && fresh.length) {
+    beep();
+    for (const n of fresh) toast(n.message);
+  }
+  firstPoll = false;
   if (currentPage === "orders") await loadOrders();
 }
 
@@ -117,6 +171,27 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
   ));
+}
+
+function toUtcDate(utc) {
+  return new Date(String(utc || "").replace(" ", "T") + "Z");
+}
+
+function thaiTime(utc) {
+  const d = toUtcDate(utc);
+  if (!utc || Number.isNaN(d.getTime())) return utc || "-";
+  return new Intl.DateTimeFormat("th-TH", {
+    timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(d);
+}
+
+function bkkDay(utc) {
+  const d = toUtcDate(utc);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(d);
 }
 
 function formData(form) {
@@ -180,6 +255,8 @@ function buildNav() {
 function showPage(key) {
   clearInterval(chatTimer);
   chatTimer = null;
+  clearInterval(listTimer);
+  listTimer = null;
   currentPage = key;
   document.querySelectorAll(".page").forEach((s) => s.classList.add("hidden"));
   $("#" + PAGES[key]).classList.remove("hidden");
@@ -203,6 +280,13 @@ function showPage(key) {
       else renderThread().catch(() => {});
     }, 5000);
   }
+  if (user.role === "customer" && (key === "home" || key === "myList")) {
+    listTimer = setInterval(() => {
+      if (!user) return;
+      if (currentPage === "home") renderRecent().catch(() => {});
+      if (currentPage === "myList") renderMyList().catch(() => {});
+    }, 5000);
+  }
 }
 
 function startApp(newToken, newUser) {
@@ -221,8 +305,15 @@ function startApp(newToken, newUser) {
   $("#accRole").textContent = "บทบาท: " + (ROLE_NAMES[user.role] || user.role);
   $("#goSendBtn").classList.toggle("hidden", user.role !== "customer");
   $("#adminHome").classList.toggle("hidden", user.role !== "admin");
+  $("#soundBtn").classList.toggle("hidden", user.role !== "admin");
+  $("#topNotif").classList.add("hidden");
   $("#recentTitle").textContent = user.role === "courier" ? "งานล่าสุด" : "พัสดุล่าสุด";
-  if (user.role === "admin") notifTimer = setInterval(() => pollAdmin().catch(() => {}), 5000);
+  firstPoll = true;
+  lastNotifIds.clear();
+  if (user.role === "admin") {
+    notifTimer = setInterval(() => pollAdmin().catch(() => {}), 5000);
+    pollAdmin().catch(() => {});
+  }
   buildNav();
   showPage("home");
   refreshData();
@@ -235,9 +326,16 @@ function backToLogin() {
   notifTimer = null;
   clearInterval(chatTimer);
   chatTimer = null;
+  clearInterval(listTimer);
+  listTimer = null;
   clearToken();
   $("#appScreen").classList.add("hidden");
   $("#authScreen").classList.remove("hidden");
+  $("#soundBtn").classList.add("hidden");
+  $("#topNotif").classList.add("hidden");
+  $("#toasts").innerHTML = "";
+  firstPoll = true;
+  lastNotifIds.clear();
 }
 
 $("#logoutBtn").addEventListener("click", async () => {
@@ -318,7 +416,8 @@ function parcelCard(p, opts = {}) {
     (showSender ? "<br>ผู้ส่ง: " + escapeHtml(p.customer_name) : "") +
     (opts.showCourier ? "<br>คนส่ง: " + (p.courier_name ? escapeHtml(p.courier_name) : "ยังไม่ได้มอบหมาย") : "") +
     (p.map_link ? '<br>หมุดแผนที่: <a href="' + escapeHtml(p.map_link) + '" target="_blank" rel="noopener">เปิดแผนที่</a>' : "") +
-    "<br>เวลา: " + escapeHtml(p.created_at || "") +
+    (p.status === "ปฏิเสธ" && p.reject_reason ? '<br>เหตุผลที่ปฏิเสธ: ' + escapeHtml(p.reject_reason) : "") +
+    "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) +
     "</div>";
   if (opts.jobBtns) {
     const mapsUrl = p.map_link || "https://www.google.com/maps/search/?api=1&query=" +
@@ -381,18 +480,32 @@ function renderPending(orders) {
       '<div class="meta">' +
       "ผู้รับ: " + escapeHtml(p.recipient_name) + " (" + escapeHtml(p.recipient_phone) + ")<br>" +
       escapeHtml(p.recipient_house) + " · " + escapeHtml(p.recipient_address) +
-      "<br>เวลา: " + escapeHtml(p.created_at || "") +
+      "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) +
       "</div>" +
-      '<button type="button" class="btn accept-btn" data-id="' + p.id + '">รับออเดอร์</button>';
+      '<div class="order-actions">' +
+      '<button type="button" class="btn accept-btn" data-id="' + p.id + '">รับ</button>' +
+      '<button type="button" class="btn reject-btn" data-id="' + p.id + '">ปฏิเสธ</button>' +
+      "</div>";
     box.append(el);
   }
 }
 
 $("#pendingOrders").addEventListener("click", async (e) => {
-  const btn = e.target.closest(".accept-btn");
-  if (!btn) return;
+  const acceptBtn = e.target.closest(".accept-btn");
+  const rejectBtn = e.target.closest(".reject-btn");
+  if (!acceptBtn && !rejectBtn) return;
   try {
-    await api("/parcels/" + btn.dataset.id + "/accept", { method: "PUT" });
+    if (acceptBtn) {
+      await api("/parcels/" + acceptBtn.dataset.id + "/accept", { method: "PUT" });
+    } else {
+      const reason = prompt("เหตุผลที่ปฏิเสธ (ลูกค้าจะเห็นเหตุผลนี้):");
+      if (reason === null) return;
+      if (!reason.trim()) {
+        alert("ต้องใส่เหตุผลก่อนถึงจะปฏิเสธได้");
+        return;
+      }
+      await api("/parcels/" + rejectBtn.dataset.id + "/reject", { method: "PUT", body: { reason: reason.trim() } });
+    }
     await loadOrders();
   } catch (err) {
     alert(err.message);
@@ -419,7 +532,7 @@ function renderNewOrders(orders, couriers) {
       "ผู้ส่ง: " + escapeHtml(p.customer_name || "-") + "<br>" +
       "ผู้รับ: " + escapeHtml(p.recipient_name) + " (" + escapeHtml(p.recipient_phone) + ")<br>" +
       escapeHtml(p.recipient_house) + " · " + escapeHtml(p.recipient_address) +
-      "<br>เวลา: " + escapeHtml(p.created_at || "") +
+      "<br>เวลา: " + escapeHtml(thaiTime(p.created_at)) +
       "</div>" +
       (couriers.length
         ? '<div class="assign-row"><select class="assign-select" data-id="' + p.id + '">' +
@@ -442,17 +555,9 @@ $("#newOrders").addEventListener("click", async (e) => {
   }
 });
 
-async function loadNotifications() {
-  const list = await api("/notifications");
-  if (list.length > lastNotifCount) beep();
-  lastNotifCount = list.length;
-  $("#notifCount").textContent = list.length ? String(list.length) : "";
-}
-
 $("#readNotifBtn").addEventListener("click", async () => {
   try {
     await api("/notifications/read", { method: "POST" });
-    lastNotifCount = 0;
     await pollAdmin();
   } catch (err) {
     alert(err.message);
@@ -462,8 +567,8 @@ $("#readNotifBtn").addEventListener("click", async () => {
 async function renderAdminHome() {
   $("#adminHome").classList.remove("hidden");
   const parcels = await api("/parcels");
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const today = parcels.filter((p) => (p.created_at || "").startsWith(todayStr));
+  const todayStr = bkkDay(new Date().toISOString().slice(0, 19));
+  const today = parcels.filter((p) => bkkDay(p.created_at) === todayStr);
   $("#statOrders").textContent = today.length;
   $("#statActive").textContent = parcels.filter((p) => p.status === "กำลังขนส่ง" || p.status === "กำลังนำจ่าย").length;
   $("#statDone").textContent = today.filter((p) => p.status === "ส่งสำเร็จ").length;
@@ -569,7 +674,6 @@ $("#parcelForm").addEventListener("submit", async (e) => {
 });
 
 $("#goSendBtn").addEventListener("click", () => showPage("send"));
-
 $("#calcToggleBtn").addEventListener("click", () => {
   $("#calcBox").classList.toggle("hidden");
   $("#calcResult").textContent = "";
@@ -685,7 +789,7 @@ async function renderThreads() {
     row.className = "row thread-row";
     row.innerHTML =
       "<span><b>" + escapeHtml(t.name) + "</b> (" + escapeHtml(t.phone) + ")<br>" +
-      "<small>" + escapeHtml((t.text || "").slice(0, 40)) + " · " + escapeHtml(t.created_at) + "</small></span>" +
+      "<small>" + escapeHtml((t.text || "").slice(0, 40)) + " · " + escapeHtml(thaiTime(t.created_at)) + "</small></span>" +
       (t.unread ? '<span class="notif-count">' + t.unread + "</span>" : "");
     row.addEventListener("click", () => openThread(t.sender_id, t.name));
     box.append(row);
@@ -721,7 +825,7 @@ function bubble(m) {
   const mine = m.sender_id === user.id;
   const el = document.createElement("div");
   el.className = "bubble " + (mine ? "mine" : "their");
-  el.innerHTML = escapeHtml(m.text) + '<span class="bubble-time">' + escapeHtml(m.created_at) + "</span>";
+  el.innerHTML = escapeHtml(m.text) + '<span class="bubble-time">' + escapeHtml(thaiTime(m.created_at)) + "</span>";
   return el;
 }
 
@@ -741,6 +845,48 @@ $("#chatForm").addEventListener("submit", async (e) => {
 });
 
 $("#chatBackBtn").addEventListener("click", () => renderThreads().catch(() => {}));
+
+$("#soundBtn").addEventListener("click", () => unlockSound(true));
+$("#topNotif").addEventListener("click", () => showPage("orders"));
+document.addEventListener("pointerdown", () => {
+  ensureAudio();
+  if (audioCtx) unlockSound(false);
+}, { once: true });
+
+let deferredInstall = null;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstall = e;
+  $("#installBtn").classList.remove("hidden");
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstall = null;
+  $("#installBtn").classList.add("hidden");
+});
+
+$("#installBtn").addEventListener("click", async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  const { outcome } = await deferredInstall.userChoice;
+  deferredInstall = null;
+  if (outcome !== "accepted") $("#installBtn").classList.add("hidden");
+});
+
+document.querySelectorAll(".privacy-open").forEach((btn) => {
+  btn.addEventListener("click", () => $("#privacyOverlay").classList.remove("hidden"));
+});
+
+$("#privacyClose").addEventListener("click", () => $("#privacyOverlay").classList.add("hidden"));
+
+$("#privacyOverlay").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) $("#privacyOverlay").classList.add("hidden");
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
 
 (async () => {
   if (!token) return;

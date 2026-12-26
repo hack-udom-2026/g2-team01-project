@@ -2,9 +2,16 @@
 <html lang="th">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Dem Transport</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="theme-color" content="#2563eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Dem Transport">
 </head>
 <body>
 
@@ -35,8 +42,9 @@
 
       <form id="forgotForm" class="panel hidden">
         <input name="phone" type="tel" inputmode="numeric" placeholder="เบอร์โทรที่สมัครไว้" required>
-        <input name="newPassword" type="password" placeholder="รหัสผ่านใหม่ (อย้างน้อย 6 ตัว)" required>
-        <p class="note">ใส่เบอร์ที่สมัครไว้ แล้วตั้งรหัสผ่านใหม่ได้เลย</p>
+        <input name="name" placeholder="ชื่อที่สมัครไว้ (ใช้ยืนยันตัวตน)" required>
+        <input name="newPassword" type="password" placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)" required>
+        <p class="note">ใส่เบอร์และชื่อที่สมัครไว้ให้ตรงกัน แล้วตั้งรหัสผ่านใหม่ได้เลย</p>
         <button type="submit" class="btn">ตั้งรหัสผ่านใหม่</button>
       </form>
 
@@ -52,12 +60,24 @@
       <p id="publicTrackMsg" class="msg"></p>
       <div id="publicTrackResult" class="list"></div>
     </div>
+
+    <div class="auth-box install-box">
+      <h2>ติดตั้งแอปบนมือถือ</h2>
+      <button type="button" id="installBtn" class="btn hidden">ติดตั้งแอป</button>
+      <p class="note"><b>iPhone:</b> เปิดเว็บนี้ใน Safari → กดปุ่มแชร์ (สี่เหลี่ยมมีลูกศรขึ้น) → เลื่อนลง → "เพิ่มที่หน้าจอหลัก" → จะได้ไอคอนแอป เปิดเต็มจอเหมือนแอปทั่วไป</p>
+      <p class="note"><b>Android:</b> กดปุ่ม "ติดตั้งแอป" ด้านบน (ถ้าโผล่) หรือเมนู ⋮ ของ Chrome → "ติดตั้งแอป"</p>
+      <button type="button" class="link-btn privacy-open">นโยบายความเป็นส่วนตัว (ร่าง)</button>
+    </div>
   </div>
 
   <div id="appScreen" class="hidden">
     <header class="topbar">
       <span class="app-logo">Dem Transport</span>
-      <span id="userBadge" class="badge"></span>
+      <div class="top-actions">
+        <button type="button" id="soundBtn" class="sound-btn hidden">เปิดเสียงแจ้งเตือน</button>
+        <span id="topNotif" class="notif-count top-notif hidden"></span>
+        <span id="userBadge" class="badge"></span>
+      </div>
     </header>
 
     <main>
@@ -208,12 +228,38 @@
         <h2>ที่อยู่ที่บันทึกไว้</h2>
         <div id="addrList" class="card-list"></div>
 
+        <button type="button" class="link-btn privacy-open">นโยบายความเป็นส่วนตัว (ร่าง)</button>
         <button type="button" id="logoutBtn" class="btn danger">ออกจากระบบ</button>
       </section>
     </main>
 
     <nav id="bottomNav" class="bottom-nav"></nav>
   </div>
+
+  <div id="privacyOverlay" class="overlay hidden">
+    <div class="overlay-card">
+      <h2>นโยบายความเป็นส่วนตัว (ร่าง)</h2>
+      <p class="note">อัปเดตล่าสุด: 26 ธันวาคม 2569 · ฉบับร่างรอทีมพิจารณา</p>
+      <div class="privacy-body">
+        <p>Dem Transport เก็บข้อมูลเพื่อให้บริการขนส่งพัสดุเท่านั้น</p>
+        <h3>1. ข้อมูลที่เก็บ</h3>
+        <p>บัญชี: ชื่อ เบอร์โทร รหัสผ่าน (เก็บแบบเข้ารหัส อ่านกลับไม่ได้) · คำสั่งส่ง: ชื่อสินค้า น้ำหนัก ที่อยู่ผู้รับ เบอร์ผู้รับ หมุดแผนที่ (ถ้าใส่) · ที่อยู่ที่บันทึกไว้ และข้อความแชทกับแอดมิน</p>
+        <h3>2. เก็บเพื่อทำอะไร</h3>
+        <p>จัดส่งพัสดุถึงผู้รับ แจ้งสถานะ และติดต่อประสานงานการส่ง</p>
+        <h3>3. ใครเห็นข้อมูล</h3>
+        <p>แอดมินและคนส่งของเห็นที่อยู่/เบอร์ เพื่อจัดส่งเท่านั้น · คนอื่นเห็นเฉพาะสถานะพัสดุเมื่อค้นหาด้วยเลขพัสดุ · ไม่ขายและไม่ส่งต่อข้อมูลให้บุคคลที่สาม</p>
+        <h3>4. ข้อมูลอยู่ที่ไหน</h3>
+        <p>เก็บในฐานข้อมูล Cloudflare D1 บนระบบคลาวด์ของ Cloudflare</p>
+        <h3>5. สิทธิของคุณ</h3>
+        <p>ขอแก้ไขหรือลบข้อมูลได้ตลอด โดยแจ้งแอดมินผ่านแชทในแอป</p>
+        <h3>6. การเปลี่ยนแปลงนโยบาย</h3>
+        <p>ถ้ามีการแก้นโยบาย จะแจ้งในแอปก่อนมีผล</p>
+      </div>
+      <button type="button" id="privacyClose" class="btn">ปิด</button>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
 
   <script src="script.js"></script>
 </body>

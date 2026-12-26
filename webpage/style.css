@@ -110,6 +110,7 @@ input:focus, textarea:focus, select:focus {
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
+  padding-top: calc(14px + env(safe-area-inset-top, 0px));
   background: linear-gradient(90deg, var(--brand), var(--brand-dark));
   color: #fff;
   position: sticky;
@@ -117,7 +118,93 @@ input:focus, textarea:focus, select:focus {
   z-index: 10;
 }
 
+.link-btn {
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 8px 0;
+  width: 100%;
+}
+
+.install-box h2 { color: var(--brand); margin: 0 0 12px; font-size: 20px; }
+.install-box .btn { margin-bottom: 10px; }
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(15 23 42 / 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 80;
+}
+
+.overlay-card {
+  background: var(--card);
+  border-radius: 18px;
+  padding: 20px 18px;
+  max-width: 460px;
+  width: 100%;
+  max-height: 82vh;
+  overflow-y: auto;
+}
+
+.overlay-card h2 { margin: 0 0 4px; font-size: 20px; color: var(--brand); }
+.overlay-card h3 { margin: 14px 0 4px; font-size: 15px; }
+.privacy-body p { margin: 4px 0; font-size: 14px; line-height: 1.65; }
+.overlay-card .btn { margin-top: 14px; }
+
 .app-logo { font-weight: 700; font-size: 18px; }
+
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.top-actions .badge { margin-left: 0; }
+
+.sound-btn {
+  border: none;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.2);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sound-btn.on { background: var(--ok); }
+.top-notif { cursor: pointer; }
+
+#toasts {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: grid;
+  gap: 8px;
+  width: min(92vw, 400px);
+}
+
+.toast {
+  background: #0f172a;
+  color: #fff;
+  border-left: 4px solid var(--danger);
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.35);
+  animation: toastIn 0.25s ease;
+}
+
+@keyframes toastIn { from { opacity: 0; transform: translateY(-10px); } }
 
 .badge {
   margin-left: auto;
@@ -267,6 +354,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .sub-h { font-size: 15px; color: var(--muted); margin: 18px 0 8px; }
 
 .parcel .btn.accept-btn { width: 100%; padding: 12px; font-size: 16px; }
+
+.order-actions { display: flex; gap: 8px; margin-top: 10px; }
+.order-actions .btn { width: auto; flex: 1; margin: 0; padding: 12px; font-size: 16px; }
+.order-actions .accept-btn { background: var(--ok); }
+.order-actions .reject-btn { background: var(--danger); }
+
+.status.s7 { background: #fee2e2; color: #b91c1c; }
 
 .order-btn { font-size: 18px; padding: 15px; }
 

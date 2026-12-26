@@ -13,6 +13,52 @@ function hex(buf) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const PBKDF2_ITERS = 10000;
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(password)), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERS }, key, 256);
+  return "pbkdf2$" + PBKDF2_ITERS + "$" + hex(salt) + "$" + hex(bits);
+}
+
+function isHashed(stored) {
+  return String(stored || "").startsWith("pbkdf2$");
+}
+
+async function checkPassword(password, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return String(password) === String(stored);
+  const salt = new Uint8Array(parts[2].match(/.{2}/g).map((h) => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(password)), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: Number(parts[1]) }, key, 256);
+  return hex(bits) === parts[3];
+}
+
+function clientKey(req, action) {
+  const ip = req.headers["cf-connecting-ip"] || "local";
+  return action + ":" + ip;
+}
+
+async function tooManyTries(key, max) {
+  const row = await env.DB.prepare("SELECT count, reset_at FROM rate_limits WHERE key = ?").bind(key).first();
+  return !!(row && row.reset_at > Math.floor(Date.now() / 1000) && row.count >= max);
+}
+
+async function addTry(key, windowSec) {
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `INSERT INTO rate_limits (key, count, reset_at) VALUES (?, 1, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN reset_at <= ? THEN 1 ELSE count + 1 END,
+       reset_at = CASE WHEN reset_at <= ? THEN ? ELSE reset_at END`
+  ).bind(key, now + windowSec, now, now, now + windowSec).run();
+}
+
+async function clearTries(key) {
+  await env.DB.prepare("DELETE FROM rate_limits WHERE key = ?").bind(key).run();
+}
+
 async function newSession(userId) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.prepare("INSERT INTO sessions (token, user_id) VALUES (?, ?)").bind(token, userId).run();
@@ -25,6 +71,14 @@ async function notifyAdmins(parcel) {
     await env.DB.prepare("INSERT INTO notifications (admin_id, parcel_id, message) VALUES (?, ?, ?)")
       .bind(admin.id, parcel.id,
         "ออเดอร์ใหม่ " + parcel.code + " · " + parcel.item_name + " · ยอดรวม " + parcel.total + " บาท").run();
+  }
+}
+
+async function notifyAdminsText(message) {
+  const { results } = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin'").all();
+  for (const admin of results) {
+    await env.DB.prepare("INSERT INTO notifications (admin_id, parcel_id, message) VALUES (?, 0, ?)")
+      .bind(admin.id, message).run();
   }
 }
 
@@ -80,6 +134,7 @@ async function init() {
     ["shipping", "REAL NOT NULL DEFAULT 0"],
     ["total", "REAL NOT NULL DEFAULT 0"],
     ["map_link", "TEXT"],
+    ["reject_reason", "TEXT"],
   ]) {
     try { await env.DB.prepare(`ALTER TABLE parcels ADD COLUMN ${col} ${def}`).run(); } catch {}
   }
@@ -104,6 +159,13 @@ async function init() {
     value TEXT NOT NULL
   )`).run();
   await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('rate_per_kg', '50')").run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 0,
+    reset_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare("DELETE FROM rate_limits WHERE reset_at <= ?")
+    .bind(Math.floor(Date.now() / 1000) - 86400).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS saved_addresses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -113,13 +175,6 @@ async function init() {
     address TEXT NOT NULL,
     created_at TEXT DEFAULT (datetime('now'))
   )`).run();
-  const admin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin'").first();
-  if (!admin) {
-    try {
-      await env.DB.prepare("INSERT INTO users (name, phone, password, role) VALUES (?, ?, ?, 'admin')")
-        .bind("adam03", "adam03", "123456").run();
-    } catch {}
-  }
 }
 
 let readyPromise = null;
@@ -156,13 +211,16 @@ function requireAuth(roles) {
 }
 
 app.post("/api/auth/register", async (req, res) => {
+  const key = clientKey(req, "register");
+  if (await tooManyTries(key, 10)) return res.status(429).json({ error: "สมัครบัญชีบ่อยเกินไปจากเครื่องนี้ ลองอีกครั้งใน 1 ชั่วโมง" });
+  await addTry(key, 3600);
   const { name, phone, password } = req.body || {};
   if (!name?.trim() || !phone || !password) return res.status(400).json({ error: "กรุณากรอกชื่อ เบอร์โทร และรหัสผ่านให้ครบ" });
   if (!/^\d{9,10}$/.test(phone)) return res.status(400).json({ error: "รูปแบบเบอร์โทรไม่ถูกต้อง" });
   if (String(password).length < 6) return res.status(400).json({ error: "รหัสผ่านต้องยาวอย่างน้อย 6 ตัว" });
   try {
     const r = await env.DB.prepare("INSERT INTO users (name, phone, password, role) VALUES (?, ?, ?, 'customer')")
-      .bind(name.trim(), phone, String(password)).run();
+      .bind(name.trim(), phone, await hashPassword(String(password))).run();
     res.status(201).json({
       token: await newSession(r.meta.last_row_id),
       user: { id: r.meta.last_row_id, name: name.trim(), phone, role: "customer" },
@@ -174,22 +232,32 @@ app.post("/api/auth/register", async (req, res) => {
 });
 
 app.post("/api/auth/login", async (req, res) => {
+  const key = clientKey(req, "login");
+  if (await tooManyTries(key, 10)) return res.status(429).json({ error: "พยายามเข้าสู่ระบบบ่อยเกินไป กรุณารอประมาณ 15 นาทีแล้วลองใหม่" });
   const { phone, password } = req.body || {};
-  const row = await env.DB.prepare("SELECT * FROM users WHERE phone = ? AND password = ?")
-    .bind(phone || "", String(password || "")).first();
-  if (!row) {
+  const row = await env.DB.prepare("SELECT * FROM users WHERE phone = ?").bind(phone || "").first();
+  if (!row || !(await checkPassword(String(password || ""), row.password))) {
+    await addTry(key, 900);
     return res.status(400).json({ error: "เบอร์โทรหรือรหัสผ่านไม่ถูกต้อง" });
   }
+  if (!isHashed(row.password)) {
+    await env.DB.prepare("UPDATE users SET password = ? WHERE id = ?")
+      .bind(await hashPassword(String(password)), row.id).run();
+  }
+  await clearTries(key);
   res.json({ token: await newSession(row.id), user: publicUser(row) });
 });
 
 app.post("/api/auth/forgot", async (req, res) => {
-  const { phone, newPassword } = req.body || {};
-  const row = await env.DB.prepare("SELECT id FROM users WHERE phone = ?").bind(phone || "").first();
-  if (!row) return res.status(404).json({ error: "ไม่พบเบอร์โทรนี้ในระบบ" });
+  const key = clientKey(req, "forgot");
+  if (await tooManyTries(key, 5)) return res.status(429).json({ error: "ตั้งรหัสผ่านใหม่บ่อยเกินไป กรุณารอประมาณ 15 นาที" });
+  await addTry(key, 900);
+  const { phone, name, newPassword } = req.body || {};
+  const row = await env.DB.prepare("SELECT id, name FROM users WHERE phone = ?").bind(phone || "").first();
+  if (!row || row.name !== String(name || "").trim()) return res.status(404).json({ error: "ไม่พบเบอร์โทรหรือชื่อที่สมัครไว้" });
   if (!newPassword || String(newPassword).length < 6) return res.status(400).json({ error: "รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัว" });
   await env.DB.prepare("UPDATE users SET password = ? WHERE id = ?")
-    .bind(String(newPassword), row.id).run();
+    .bind(await hashPassword(String(newPassword)), row.id).run();
   res.json({ ok: true });
 });
 
@@ -275,9 +343,23 @@ app.put("/api/parcels/:id/accept", requireAuth(["admin"]), async (req, res) => {
   const parcel = await env.DB.prepare("SELECT id, status FROM parcels WHERE id = ?")
     .bind(Number(req.params.id)).first();
   if (!parcel) return res.status(404).json({ error: "ไม่พบพัสดุนี้" });
+  if (parcel.status === "ปฏิเสธ") return res.status(400).json({ error: "ออเดอร์นี้ถูกปฏิเสธไปแล้ว" });
   if (parcel.status !== "รอแอดมินรับ") return res.status(400).json({ error: "ออเดอร์นี้รับไปแล้ว" });
   const row = await env.DB.prepare("UPDATE parcels SET status = 'รับออเดอร์แล้ว' WHERE id = ? RETURNING *")
     .bind(parcel.id).first();
+  res.json(row);
+});
+
+app.put("/api/parcels/:id/reject", requireAuth(["admin"]), async (req, res) => {
+  const reason = String(req.body?.reason || "").trim();
+  if (!reason) return res.status(400).json({ error: "กรุณาใส่เหตุผลที่ปฏิเสธ" });
+  const parcel = await env.DB.prepare("SELECT id, status FROM parcels WHERE id = ?")
+    .bind(Number(req.params.id)).first();
+  if (!parcel) return res.status(404).json({ error: "ไม่พบพัสดุนี้" });
+  if (parcel.status === "ปฏิเสธ") return res.status(400).json({ error: "ออเดอร์นี้ปฏิเสธไปแล้ว" });
+  if (parcel.status !== "รอแอดมินรับ") return res.status(400).json({ error: "ปฏิเสธได้เฉพาะคำสั่งใหม่ที่ยังไม่ได้รับเท่านั้น" });
+  const row = await env.DB.prepare("UPDATE parcels SET status = 'ปฏิเสธ', reject_reason = ? WHERE id = ? RETURNING *")
+    .bind(reason, parcel.id).first();
   res.json(row);
 });
 
@@ -378,7 +460,7 @@ app.get("/api/track/:code", async (req, res) => {
 
 app.get("/api/notifications", requireAuth(["admin"]), async (req, res) => {
   const { results } = await env.DB.prepare(
-    "SELECT n.*, p.code AS parcel_code FROM notifications n JOIN parcels p ON p.id = n.parcel_id WHERE n.admin_id = ? AND n.is_read = 0 ORDER BY n.id DESC"
+    "SELECT n.*, p.code AS parcel_code FROM notifications n LEFT JOIN parcels p ON p.id = n.parcel_id WHERE n.admin_id = ? AND n.is_read = 0 ORDER BY n.id DESC"
   ).bind(req.user.id).all();
   res.json(results);
 });
@@ -401,6 +483,9 @@ app.post("/api/messages", requireAuth(), async (req, res) => {
   }
   const row = await env.DB.prepare("INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?) RETURNING *")
     .bind(req.user.id, receiver, body).first();
+  if (req.user.role !== "admin") {
+    await notifyAdminsText("แชทใหม่จาก " + req.user.name + ": " + (body.length > 60 ? body.slice(0, 60) + "..." : body));
+  }
   res.status(201).json(row);
 });
 
