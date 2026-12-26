@@ -206,6 +206,26 @@
         <div id="allParcels" class="list"></div>
       </section>
 
+      <section id="pageAccessLogs" class="page hidden">
+        <h2>ประวัติการเข้าใช้</h2>
+        <div class="stats-grid">
+          <div class="stat"><b id="logUsersToday">0</b><span>คนเข้าใช้วันนี้</span></div>
+          <div class="stat"><b id="logNewToday">0</b><span>สมาชิกใหม่วันนี้</span></div>
+        </div>
+        <form id="logFilterForm" class="card log-filter">
+          <div class="two">
+            <input id="logSearch" placeholder="ค้นหาชื่อ/เบอร์">
+            <input id="logDate" type="date">
+          </div>
+          <div class="two">
+            <button type="submit" class="search-btn">ค้นหา</button>
+            <button type="button" id="logClearBtn" class="search-btn">ล้างตัวกรอง</button>
+          </div>
+        </form>
+        <p id="logMsg" class="msg"></p>
+        <div id="accessLogList" class="list"></div>
+      </section>
+
       <section id="pageChat" class="page hidden">
         <h2 id="chatTitle">ข้อความ</h2>
         <button type="button" id="chatBackBtn" class="btn small hidden">กลับรายการแชท</button>
@@ -243,7 +263,7 @@
       <div class="privacy-body">
         <p>Dem Transport เก็บข้อมูลเพื่อให้บริการขนส่งพัสดุเท่านั้น</p>
         <h3>1. ข้อมูลที่เก็บ</h3>
-        <p>บัญชี: ชื่อ เบอร์โทร รหัสผ่าน (เก็บแบบเข้ารหัส อ่านกลับไม่ได้) · คำสั่งส่ง: ชื่อสินค้า น้ำหนัก ที่อยู่ผู้รับ เบอร์ผู้รับ หมุดแผนที่ (ถ้าใส่) · ที่อยู่ที่บันทึกไว้ และข้อความแชทกับแอดมิน</p>
+        <p>บัญชี: ชื่อ เบอร์โทร รหัสผ่าน (เก็บแบบเข้ารหัส อ่านกลับไม่ได้) · คำสั่งส่ง: ชื่อสินค้า น้ำหนัก ที่อยู่ผู้รับ เบอร์ผู้รับ หมุดแผนที่ (ถ้าใส่) · ที่อยู่ที่บันทึกไว้ และข้อความแชทกับแอดมิน · ประวัติการเข้าใช้: ชื่อ เบอร์โทร บทบาท เหตุการณ์ (สมัคร เข้าสู่ระบบสำเร็จ/ไม่สำเร็จ ออกจากระบบ) วันเวลา และประเภทอุปกรณ์ (มือถือ/คอมพิวเตอร์) โดยไม่เก็บรหัสผ่านหรือโทเค็น</p>
         <h3>2. เก็บเพื่อทำอะไร</h3>
         <p>จัดส่งพัสดุถึงผู้รับ แจ้งสถานะ และติดต่อประสานงานการส่ง</p>
         <h3>3. ใครเห็นข้อมูล</h3>
@@ -252,10 +272,21 @@
         <p>เก็บในฐานข้อมูล Cloudflare D1 บนระบบคลาวด์ของ Cloudflare</p>
         <h3>5. สิทธิของคุณ</h3>
         <p>ขอแก้ไขหรือลบข้อมูลได้ตลอด โดยแจ้งแอดมินผ่านแชทในแอป</p>
-        <h3>6. การเปลี่ยนแปลงนโยบาย</h3>
+        <h3>6. ประวัติการเข้าใช้</h3>
+        <p>เก็บประวัติการเข้าใช้ไว้ 90 วันเพื่อความปลอดภัยและตรวจสอบการใช้งาน แล้วลบอัตโนมัติ · แอดมินเท่านั้นที่ดูได้ · ไม่เก็บรหัสผ่านหรือโทเค็น</p>
+        <h3>7. การเปลี่ยนแปลงนโยบาย</h3>
         <p>ถ้ามีการแก้นโยบาย จะแจ้งในแอปก่อนมีผล</p>
       </div>
       <button type="button" id="privacyClose" class="btn">ปิด</button>
+    </div>
+  </div>
+
+  <div id="roleConfirmOverlay" class="overlay hidden">
+    <div class="overlay-card">
+      <h2>ยืนยันการเปลี่ยนบทบาท</h2>
+      <p id="roleConfirmText" class="note"></p>
+      <button type="button" id="roleConfirmBtn" class="btn">ยืนยันการเปลี่ยนบทบาท</button>
+      <button type="button" id="roleCancelBtn" class="btn small">ยกเลิก</button>
     </div>
   </div>
 

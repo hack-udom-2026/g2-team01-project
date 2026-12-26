@@ -178,6 +178,52 @@ async function init() {
     address TEXT NOT NULL,
     created_at TEXT DEFAULT (datetime('now'))
   )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS access_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    name TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    event TEXT NOT NULL,
+    device TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+  )`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_access_logs_created_at ON access_logs(created_at)").run();
+  await cleanupAccessLogs();
+}
+
+function getDevice(req) {
+  const ua = String(req.headers["user-agent"] || "");
+  return /Mobi|Android|iPhone|iPad|iPod|Windows Phone/i.test(ua) ? "มือถือ" : "คอมพิวเตอร์";
+}
+
+async function cleanupAccessLogs() {
+  await env.DB.prepare("DELETE FROM access_logs WHERE created_at < datetime('now', '-90 days')").run();
+}
+
+async function recordAccessLog({ userId = null, name = "", phone = "", role = "", event, device }) {
+  try {
+    await cleanupAccessLogs();
+    await env.DB.prepare(
+      "INSERT INTO access_logs (user_id, name, phone, role, event, device) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(userId, name, phone, role, event, device).run();
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function recordLoginFailure(req, phone, user = null) {
+  const row = user || (phone
+    ? await env.DB.prepare("SELECT id, name, phone, role FROM users WHERE phone = ?").bind(String(phone)).first()
+    : null);
+  await recordAccessLog({
+    userId: row?.id ?? null,
+    name: row?.name || "",
+    phone: String(phone || ""),
+    role: row?.role || "",
+    event: "login_failed",
+    device: getDevice(req),
+  });
 }
 
 let readyPromise = null;
@@ -224,10 +270,12 @@ app.post("/api/auth/register", async (req, res) => {
   try {
     const r = await env.DB.prepare("INSERT INTO users (name, phone, password, role) VALUES (?, ?, ?, 'customer')")
       .bind(name.trim(), phone, await hashPassword(String(password))).run();
-    res.status(201).json({
-      token: await newSession(r.meta.last_row_id),
-      user: { id: r.meta.last_row_id, name: name.trim(), phone, role: "customer" },
+    const created = { id: r.meta.last_row_id, name: name.trim(), phone, role: "customer" };
+    await recordAccessLog({
+      userId: created.id, name: created.name, phone: created.phone, role: created.role,
+      event: "register", device: getDevice(req),
     });
+    res.status(201).json({ token: await newSession(created.id), user: created });
   } catch (err) {
     if (String(err).includes("UNIQUE")) return res.status(400).json({ error: "เบอร์โทรนี้ถูกใช้สมัครแล้ว" });
     throw err;
@@ -236,11 +284,15 @@ app.post("/api/auth/register", async (req, res) => {
 
 app.post("/api/auth/login", async (req, res) => {
   const key = clientKey(req, "login");
-  if (await tooManyTries(key, 10)) return res.status(429).json({ error: "พยายามเข้าสู่ระบบบ่อยเกินไป กรุณารอประมาณ 15 นาทีแล้วลองใหม่" });
   const { phone, password } = req.body || {};
+  if (await tooManyTries(key, 10)) {
+    await recordLoginFailure(req, phone);
+    return res.status(429).json({ error: "พยายามเข้าสู่ระบบบ่อยเกินไป กรุณารอประมาณ 15 นาทีแล้วลองใหม่" });
+  }
   const row = await env.DB.prepare("SELECT * FROM users WHERE phone = ?").bind(phone || "").first();
   if (!row || !(await checkPassword(String(password || ""), row.password))) {
     await addTry(key, 900);
+    await recordLoginFailure(req, phone, row);
     return res.status(400).json({ error: "เบอร์โทรหรือรหัสผ่านไม่ถูกต้อง" });
   }
   if (!isHashed(row.password)) {
@@ -248,6 +300,10 @@ app.post("/api/auth/login", async (req, res) => {
       .bind(await hashPassword(String(password)), row.id).run();
   }
   await clearTries(key);
+  await recordAccessLog({
+    userId: row.id, name: row.name, phone: row.phone, role: row.role,
+    event: "login_success", device: getDevice(req),
+  });
   res.json({ token: await newSession(row.id), user: publicUser(row) });
 });
 
@@ -268,6 +324,10 @@ app.get("/api/me", requireAuth(), (req, res) => res.json({ user: publicUser(req.
 
 app.post("/api/auth/logout", requireAuth(), async (req, res) => {
   await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(req.user.token).run();
+  await recordAccessLog({
+    userId: req.user.id, name: req.user.name, phone: req.user.phone, role: req.user.role,
+    event: "logout", device: getDevice(req),
+  });
   res.status(204).end();
 });
 
@@ -279,8 +339,18 @@ app.get("/api/users", requireAuth(["admin"]), async (req, res) => {
 app.put("/api/users/:id/role", requireAuth(["admin"]), async (req, res) => {
   const { role } = req.body || {};
   if (!ROLES.includes(role)) return res.status(400).json({ error: "บทบาทไม่ถูกต้อง" });
+  const userId = Number(req.params.id);
+  const target = await env.DB.prepare("SELECT id, role FROM users WHERE id = ?").bind(userId).first();
+  if (!target) return res.status(404).json({ error: "ไม่พบผู้ใช้นี้" });
+  if (target.id === req.user.id && role !== "admin") {
+    return res.status(400).json({ error: "แอดมินไม่สามารถลดสิทธิ์ของตัวเองได้" });
+  }
+  if (target.role === "admin" && role !== "admin") {
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
+    if ((row?.n || 0) <= 1) return res.status(400).json({ error: "ต้องมีแอดมินอย่างน้อย 1 คนในระบบ" });
+  }
   const row = await env.DB.prepare("UPDATE users SET role = ? WHERE id = ? RETURNING id, name, phone, role")
-    .bind(role, Number(req.params.id)).first();
+    .bind(role, userId).first();
   if (!row) return res.status(404).json({ error: "ไม่พบผู้ใช้นี้" });
   res.json(row);
 });
@@ -662,6 +732,42 @@ app.post("/api/import", requireAuth(["admin"]), async (req, res) => {
   }
   const result = await runImport(parsed);
   res.status(201).json(result);
+});
+
+app.get("/api/access-logs", requireAuth(["admin"]), async (req, res) => {
+  await cleanupAccessLogs();
+  const q = String(req.query.q || "").trim();
+  const date = String(req.query.date || "").trim();
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "รูปแบบวันที่ไม่ถูกต้อง" });
+  const conds = [];
+  const binds = [];
+  if (q) {
+    conds.push("(name LIKE ? OR phone LIKE ?)");
+    const like = "%" + q + "%";
+    binds.push(like, like);
+  }
+  if (date) {
+    conds.push("date(created_at, '+7 hours') = ?");
+    binds.push(date);
+  }
+  const where = conds.length ? " WHERE " + conds.join(" AND ") : "";
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, phone, role, event, device, created_at FROM access_logs${where} ORDER BY id DESC LIMIT 500`
+  ).bind(...binds).all();
+  const today = await env.DB.prepare(
+    `SELECT
+       COUNT(DISTINCT CASE WHEN event IN ('login_success', 'register') THEN COALESCE(CAST(user_id AS TEXT), phone) END) AS usersToday,
+       COALESCE(SUM(CASE WHEN event = 'register' THEN 1 ELSE 0 END), 0) AS newMembersToday
+     FROM access_logs
+     WHERE date(created_at, '+7 hours') = date('now', '+7 hours')`
+  ).first();
+  res.json({
+    logs: results,
+    summary: {
+      usersToday: today?.usersToday || 0,
+      newMembersToday: today?.newMembersToday || 0,
+    },
+  });
 });
 
 app.use(async (req, res) => {

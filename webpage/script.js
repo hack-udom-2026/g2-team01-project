@@ -18,12 +18,20 @@ const ICONS = {
   bell: '<svg viewBox="0 0 24 24"><path d="M18 16H6l1.5-3v-4a4.5 4.5 0 0 1 9 0v4z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>',
   chat: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 21c0-4 3.5-6 7-6s7 2 7 6"/></svg>',
+  history: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+};
+
+const EVENT_NAMES = {
+  register: "สมัครสมาชิก",
+  login_success: "เข้าสู่ระบบสำเร็จ",
+  login_failed: "เข้าสู่ระบบไม่สำเร็จ",
+  logout: "ออกจากระบบ",
 };
 
 const PAGES = {
   home: "pageHome", track: "pageTrack", myList: "pageMyList", send: "pageSend",
   jobs: "pageJobs", jobHistory: "pageJobHistory", orders: "pageOrders",
-  allParcels: "pageAllParcels", chat: "pageChat", account: "pageAccount",
+  allParcels: "pageAllParcels", accessLogs: "pageAccessLogs", chat: "pageChat", account: "pageAccount",
 };
 
 const NAV = {
@@ -45,6 +53,7 @@ const NAV = {
     ["home", "ภาพรวม", "home", 0],
     ["allParcels", "ทั้งหมด", "list", 0],
     ["orders", "คำสั่งใหม่", "bell", 1],
+    ["accessLogs", "ประวัติการเข้าใช้", "history", 0],
     ["chat", "ข้อความ", "chat", 0],
     ["account", "บัญชี", "person", 0],
   ],
@@ -271,6 +280,7 @@ function showPage(key) {
   if (key === "jobHistory") renderJobHistory().catch(() => {});
   if (key === "orders") loadOrders().catch(() => {});
   if (key === "allParcels") renderAllParcels().catch(() => {});
+  if (key === "accessLogs") loadAccessLogs().catch(() => {});
   if (key === "account") renderAddresses().catch(() => {});
   if (key === "chat") {
     openChat().catch(() => {});
@@ -388,6 +398,60 @@ async function renderAllParcels() {
   const parcels = await api("/parcels");
   renderParcelList("#allParcels", parcels, "ยังไม่มีพัสดุในระบบ", { showCourier: true });
 }
+
+async function loadAccessLogs() {
+  const params = new URLSearchParams();
+  const q = $("#logSearch").value.trim();
+  const date = $("#logDate").value;
+  if (q) params.set("q", q);
+  if (date) params.set("date", date);
+  const data = await api("/access-logs" + (params.toString() ? "?" + params.toString() : ""));
+  $("#logUsersToday").textContent = data.summary?.usersToday ?? 0;
+  $("#logNewToday").textContent = data.summary?.newMembersToday ?? 0;
+  const box = $("#accessLogList");
+  box.innerHTML = "";
+  const logs = data.logs || [];
+  if (!logs.length) {
+    box.innerHTML = '<p class="empty">ไม่พบประวัติการเข้าใช้</p>';
+    return;
+  }
+  for (const log of logs) {
+    const el = document.createElement("div");
+    el.className = "parcel";
+    el.innerHTML =
+      '<div class="head">' +
+      '<span class="code">' + escapeHtml(EVENT_NAMES[log.event] || log.event) + "</span>" +
+      '<span class="status ' + (log.event === "login_failed" ? "s7" : "s1") + '">' +
+      escapeHtml(ROLE_NAMES[log.role] || log.role || "-") + "</span>" +
+      "</div>" +
+      '<div class="item">ชื่อ: ' + escapeHtml(log.name || "-") + " · เบอร์: " + escapeHtml(log.phone || "-") + "</div>" +
+      '<div class="meta">บทบาท: ' + escapeHtml(ROLE_NAMES[log.role] || log.role || "-") +
+      "<br>อุปกรณ์: " + escapeHtml(log.device || "-") +
+      "<br>เวลา: " + escapeHtml(thaiTime(log.created_at)) + "</div>";
+    box.append(el);
+  }
+}
+
+$("#logFilterForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#logMsg").textContent = "";
+  try {
+    await loadAccessLogs();
+  } catch (err) {
+    showMsg($("#logMsg"), err.message, false);
+  }
+});
+
+$("#logClearBtn").addEventListener("click", async () => {
+  $("#logSearch").value = "";
+  $("#logDate").value = "";
+  $("#logMsg").textContent = "";
+  try {
+    await loadAccessLogs();
+  } catch (err) {
+    showMsg($("#logMsg"), err.message, false);
+  }
+});
 
 function renderParcelList(selector, parcels, emptyText, opts = {}) {
   const box = $(selector);
@@ -587,6 +651,8 @@ $("#saveRateBtn").addEventListener("click", async () => {
   }
 });
 
+let pendingRoleChange = null;
+
 function renderUsers(users, selector) {
   const box = $(selector);
   box.innerHTML = "";
@@ -599,17 +665,38 @@ function renderUsers(users, selector) {
       "<select>" +
       ROLES.map((r) => '<option value="' + r + '"' + (r === u.role ? " selected" : "") + ">" + ROLE_NAMES[r] + "</option>").join("") +
       "</select>";
-    row.querySelector("select").addEventListener("change", async (e) => {
-      try {
-        await api("/users/" + u.id + "/role", { method: "PUT", body: { role: e.target.value } });
-      } catch (err) {
-        alert(err.message);
-        renderUsers(await api("/users"), selector);
-      }
+    const select = row.querySelector("select");
+    select.addEventListener("change", () => {
+      const newRole = select.value;
+      select.value = u.role;
+      if (newRole === u.role) return;
+      pendingRoleChange = { userId: u.id, fromRole: u.role, toRole: newRole, selector };
+      $("#roleConfirmText").textContent =
+        "เปลี่ยนบทบาทของ " + u.name + " จาก " + ROLE_NAMES[u.role] + " เป็น " + ROLE_NAMES[newRole] + " ใช่ไหม";
+      $("#roleConfirmOverlay").classList.remove("hidden");
     });
     box.append(row);
   }
 }
+
+$("#roleCancelBtn").addEventListener("click", () => {
+  pendingRoleChange = null;
+  $("#roleConfirmOverlay").classList.add("hidden");
+});
+
+$("#roleConfirmBtn").addEventListener("click", async () => {
+  if (!pendingRoleChange) return;
+  const change = pendingRoleChange;
+  pendingRoleChange = null;
+  $("#roleConfirmOverlay").classList.add("hidden");
+  try {
+    await api("/users/" + change.userId + "/role", { method: "PUT", body: { role: change.toRole } });
+    renderUsers(await api("/users"), change.selector);
+  } catch (err) {
+    alert(err.message);
+    renderUsers(await api("/users"), change.selector);
+  }
+});
 
 async function loadAddrSelect() {
   savedAddrs = await api("/addresses");
